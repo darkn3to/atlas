@@ -1,85 +1,137 @@
 package com.dhruv.atlas.ingestion;
 
 import com.dhruv.atlas.ingestion.embeddings.EmbeddingService;
-import com.dhruv.atlas.ingestion.model.ContentBlock;
-import com.dhruv.atlas.ingestion.model.ContentType;
-import com.dhruv.atlas.ingestion.model.DocumentationPage;
-import com.dhruv.atlas.ingestion.model.SearchChunk;
+import com.dhruv.atlas.ingestion.model.*;
+import com.dhruv.atlas.utils.Utils;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
-import java.util.ArrayList;
-import java.util.List;
 
+import java.util.*;
+
+import static com.dhruv.atlas.utils.Utils.generateChunkId;
 import static com.dhruv.atlas.utils.Utils.generateSectionId;
 
 @Slf4j
 //@Service
 public class Chunker {
     private final int maxChunkSize;
-
     private final EmbeddingService embeddingService;
 
-    public Chunker(int maxChunkSize, EmbeddingService embeddingService) {
-        this.maxChunkSize = maxChunkSize;
-        this.embeddingService = embeddingService;
-    }
-
-    private boolean compareSections(@NonNull List<String> a, @NonNull List<String> b) {
-        if (a.size() != b.size()) return false;
-
-        for (int i = 0; i < a.size(); i++) {
-            if (!a.get(i).equals(b.get(i))) {
-                return false;
-            }
+    public Chunker(int maxChunkSize, @NonNull EmbeddingService embeddingService) {
+        if (maxChunkSize <= 0) {
+            throw new IllegalArgumentException("maxChunkSize must be positive, got: " + maxChunkSize);
         }
-
-        return true;
+        this.maxChunkSize = maxChunkSize;
+        this.embeddingService = Objects.requireNonNull(embeddingService, "embeddingService must not be null");
     }
 
     private @NonNull SearchChunk buildChunk(
             @NonNull DocumentationPage page,
             @NonNull StringBuilder contentBuffer,
-            List<String> sectionPath,
+            @NonNull List<String> sectionPath,
             String sectionUrl,
-            List<String> identifiers) {
+            @NonNull Set<String> identifiers
+    ) {
         String text = contentBuffer.toString().trim();
         List<Float> embedding = embeddingService.generateEmbeddings(text);
         String finalSectionUrl = (sectionUrl != null) ? page.sourceUrl() + sectionUrl : null;
 
         log.debug("Processing heading: {}", sectionPath.getLast());
 
-        String sectionId = generateSectionId(page.sourceUrl(), sectionPath);
+        String chunkId = generateChunkId(page.sourceUrl(), sectionPath, text);
 
         return new SearchChunk(
-                sectionId,
+                chunkId,
                 text,
                 page.sourceUrl(),
                 sectionPath,
                 finalSectionUrl,
                 page.title(),
                 embedding,
-                identifiers
+                List.copyOf(identifiers)
         );
     }
 
-    public List<SearchChunk> performChunking(@NonNull DocumentationPage documentationPage) {
-        List<SearchChunk> chunks = new ArrayList<>();
+    private @NonNull SectionChunk buildSectionChunk(
+            String sectionUrl,
+            @NonNull List<String> sectionPath,
+            @NonNull StringBuilder sectionContentBuffer,
+            @NonNull List<SearchChunk> chunks
+    ) {
+        String contentHash = Utils.generateHash(sectionContentBuffer.toString().trim());
+
+        return new SectionChunk(
+                sectionUrl,
+                sectionPath,
+                contentHash,
+                List.copyOf(chunks)
+        );
+    }
+
+    private void flushSection(
+            @NonNull DocumentationPage page,
+            @NonNull List<String> sectionPath,
+            String sectionUrl,
+            @NonNull StringBuilder contentBuffer,
+            @NonNull StringBuilder sectionContentBuffer,
+            @NonNull Set<String> identifiers,
+            @NonNull List<SearchChunk> currentSectionChunks,
+            @NonNull List<SearchChunk> allChunks,
+            @NonNull List<SectionChunk> sectionChunks
+    ) {
+        if (!contentBuffer.isEmpty()) {
+            SearchChunk chunk = buildChunk(page, contentBuffer, sectionPath, sectionUrl, identifiers);
+            allChunks.add(chunk);
+            currentSectionChunks.add(chunk);
+        }
+
+        if (!currentSectionChunks.isEmpty()) {
+            sectionChunks.add(buildSectionChunk(
+                    sectionUrl,
+                    sectionPath,
+                    sectionContentBuffer,
+                    currentSectionChunks
+            ));
+        }
+    }
+
+    public List<SearchChunk> performChunking(
+            @NonNull DocumentationPage documentationPage,
+            @NonNull List<SectionChunk> sectionChunks
+    ) {
+        List<SearchChunk> allChunks = new ArrayList<>();
+        List<SearchChunk> currentSectionChunks = new ArrayList<>();
+
         List<String> currentSectionPath = null;
         String currentSectionUrl = null;
 
         StringBuilder contentBuffer = new StringBuilder();
-        List<String> identifiers = new ArrayList<>();
+        StringBuilder sectionContentBuffer = new StringBuilder();
+        Set<String> identifiers = new LinkedHashSet<>();
 
         for (ContentBlock cb : documentationPage.blocks()) {
             List<String> blockSectionPath = cb.sectionPath();
 
             boolean sectionChanged = (currentSectionPath != null)
-                    && !compareSections(currentSectionPath, blockSectionPath);
+                    && !Objects.equals(currentSectionPath, blockSectionPath);
 
-            if (sectionChanged && !contentBuffer.isEmpty()) {
-                chunks.add(buildChunk(documentationPage, contentBuffer, currentSectionPath, currentSectionUrl, identifiers));
+            if (sectionChanged) {
+                flushSection(
+                        documentationPage,
+                        currentSectionPath,
+                        currentSectionUrl,
+                        contentBuffer,
+                        sectionContentBuffer,
+                        identifiers,
+                        currentSectionChunks,
+                        allChunks,
+                        sectionChunks
+                );
+
                 contentBuffer = new StringBuilder();
-                identifiers = new ArrayList<>();
+                sectionContentBuffer = new StringBuilder();
+                identifiers = new LinkedHashSet<>();
+                currentSectionChunks = new ArrayList<>();
                 currentSectionUrl = null;
             }
 
@@ -90,34 +142,67 @@ public class Chunker {
             if (cb.sectionUrl() != null && !cb.sectionUrl().isEmpty()) {
                 currentSectionUrl = cb.sectionUrl();
             }
-            if (cb.identifiers() != null && !cb.identifiers().isEmpty()) {
-                identifiers.addAll(cb.identifiers());
-            }
 
             if (cb.type() == ContentType.HEADING) {
+                if (cb.identifiers() != null && !cb.identifiers().isEmpty()) {
+                    identifiers.addAll(cb.identifiers());
+                }
                 continue;
             }
 
-            String blockContent = cb.textContent();
+            String rawContent = cb.textContent();
+            if (rawContent == null || rawContent.isBlank()) {
+                continue;
+            }
+            String blockContent = rawContent.trim();
+
             int separatorLength = contentBuffer.isEmpty() ? 0 : 2;
             boolean sizeExceeded = (contentBuffer.length() + separatorLength + blockContent.length()) > maxChunkSize;
 
             if (!contentBuffer.isEmpty() && sizeExceeded) {
-                chunks.add(buildChunk(documentationPage, contentBuffer, currentSectionPath, currentSectionUrl, identifiers));
+                SearchChunk chunk = buildChunk(
+                        documentationPage,
+                        contentBuffer,
+                        currentSectionPath,
+                        currentSectionUrl,
+                        identifiers
+                );
+                allChunks.add(chunk);
+                currentSectionChunks.add(chunk);
+
                 contentBuffer = new StringBuilder();
-                identifiers = new ArrayList<>();
+                identifiers = new LinkedHashSet<>();
             }
 
             if (!contentBuffer.isEmpty()) {
                 contentBuffer.append("\n\n");
             }
             contentBuffer.append(blockContent);
+
+            if (!sectionContentBuffer.isEmpty()) {
+                sectionContentBuffer.append("\n\n");
+            }
+            sectionContentBuffer.append(blockContent);
+
+            if (cb.identifiers() != null && !cb.identifiers().isEmpty()) {
+                identifiers.addAll(cb.identifiers());
+            }
         }
 
-        if (!contentBuffer.isEmpty()) {
-            chunks.add(buildChunk(documentationPage, contentBuffer, currentSectionPath, currentSectionUrl, identifiers));
+        if (currentSectionPath != null) {
+            flushSection(
+                    documentationPage,
+                    currentSectionPath,
+                    currentSectionUrl,
+                    contentBuffer,
+                    sectionContentBuffer,
+                    identifiers,
+                    currentSectionChunks,
+                    allChunks,
+                    sectionChunks
+            );
         }
 
-        return chunks;
+        return allChunks;
     }
 }

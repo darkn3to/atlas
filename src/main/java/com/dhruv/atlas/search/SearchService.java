@@ -83,7 +83,7 @@ public class SearchService {
 
                 response.add(SearchResult.builder()
                         .chunkId(hit.id())
-                        .sectionId(doc.sectionID())
+                        .sectionId(doc.chunkID())
                         .pageTitle(doc.pageTitle())
                         .sectionPath(doc.sectionPath())
                         .content(doc.textContent())
@@ -126,7 +126,7 @@ public class SearchService {
 
                 response.add(SearchResult.builder()
                         .chunkId(hit.id())
-                        .sectionId(doc.sectionID())
+                        .sectionId(doc.chunkID())
                         .pageTitle(doc.pageTitle())
                         .sectionPath(doc.sectionPath())
                         .content(doc.textContent())

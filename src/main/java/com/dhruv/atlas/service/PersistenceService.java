@@ -1,22 +1,18 @@
 package com.dhruv.atlas.service;
 
-import co.elastic.clients.elasticsearch.nodes.Ingest;
 import com.dhruv.atlas.entity.DiscoveredPage;
 import com.dhruv.atlas.entity.DocumentationSection;
 import com.dhruv.atlas.entity.IngestionSource;
 import com.dhruv.atlas.repository.DiscoveredPageRepository;
 import com.dhruv.atlas.repository.DocumentationSectionRepository;
 import com.dhruv.atlas.repository.IngestionSourceRepository;
+import jakarta.persistence.EntityNotFoundException;
 import org.jspecify.annotations.NonNull;
-import org.springframework.cglib.core.Local;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 @Service
 public class PersistenceService {
@@ -68,7 +64,7 @@ public class PersistenceService {
         return discoveredPageRepository.save(page);
     }
 
-    public void markIndexed(@NonNull DiscoveredPage page,
+    public void markPageIndexed(@NonNull DiscoveredPage page,
                             String contentHash) {
         page.setContentHash(contentHash);
         page.setLastIndexedAt(OffsetDateTime.now(ZoneOffset.UTC));
@@ -76,18 +72,32 @@ public class PersistenceService {
         discoveredPageRepository.save(page);
     }
 
-    public void registerDocumentationSection(
+    public DocumentationSection registerDocumentationSection(
+            String sectionId,
             DiscoveredPage page,
             String heading,
-            String sectionUrl,
-            String contentHash
+            String sectionUrl
             ) {
         DocumentationSection documentationSection = new DocumentationSection();
+        documentationSection.setId(sectionId);
         documentationSection.setDiscoveredPage(page);
         documentationSection.setHeading(heading);
         documentationSection.setSectionUrl(sectionUrl);
+
+        return documentationSectionRepository.save(documentationSection);
+    }
+
+    public void markSectionIndexed(@NonNull String sectionId, String contentHash) {
+        DocumentationSection documentationSection =
+                documentationSectionRepository.findById(sectionId)
+                        .orElseThrow(() -> new EntityNotFoundException(
+                                "Section not found: " + sectionId
+                        ));
+
         documentationSection.setContentHash(contentHash);
-        documentationSection.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        documentationSection.setUpdatedAt(
+                OffsetDateTime.now(ZoneOffset.UTC)
+        );
 
         documentationSectionRepository.save(documentationSection);
     }

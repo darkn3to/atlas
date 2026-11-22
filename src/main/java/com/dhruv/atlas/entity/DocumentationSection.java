@@ -2,10 +2,7 @@ package com.dhruv.atlas.entity;
 
 import java.time.OffsetDateTime;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
@@ -20,8 +17,9 @@ public class DocumentationSection {
     @Column(name = "id")
     private String id;
 
-    @Column(name = "page_id", nullable = false)
-    private Long pageId;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "page_id", referencedColumnName = "id", nullable = false)
+    private DiscoveredPage discoveredPage;
 
     @Column(name = "heading", nullable = false)
     private String heading;

@@ -3,7 +3,7 @@ package com.dhruv.atlas.ingestion.model;
 import java.util.List;
 
 public record SearchChunk(
-        String sectionID,
+        String chunkID,
         String textContent,
         String sourceUrl,
         List<String> sectionPath,

@@ -69,18 +69,25 @@ public class Utils {
         }
     }
 
-    private static void writeField(@NonNull DataOutputStream out, @NonNull String field)
+    private static void writeField(@NonNull DataOutputStream out, String field)
             throws IOException {
+        if (field == null) {
+            out.writeInt(-1);
+            return;
+        }
+
         byte[] bytes = field.getBytes(StandardCharsets.UTF_8);
         out.writeInt(bytes.length);
         out.write(bytes);
     }
 
-    public static String generateChunkId(@NonNull SearchChunk chunk) {
+    public static String generateChunkId(@NonNull String sourceUrl,
+                                         List<String> sectionPath,
+                                         String textContent) {
         return Utils.generateHash(
-                chunk.sourceUrl(),
-                String.join("", chunk.sectionPath()),
-                chunk.textContent()
+                sourceUrl,
+                String.join("", sectionPath),
+                textContent
         );
     }
 

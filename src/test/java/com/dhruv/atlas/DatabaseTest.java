@@ -8,6 +8,7 @@ import com.dhruv.atlas.ingestion.SearchIndexService;
 import com.dhruv.atlas.ingestion.embeddings.EmbeddingService;
 import com.dhruv.atlas.ingestion.model.DocumentationPage;
 import com.dhruv.atlas.ingestion.model.SearchChunk;
+import com.dhruv.atlas.ingestion.model.SectionChunk;
 import com.dhruv.atlas.ingestion.pagediscovery.SitemapDiscoveryStrategy;
 import com.dhruv.atlas.ingestion.parser.DocumentationHtmlParserService;
 import com.dhruv.atlas.ingestion.parser.HtmlContentExtractorService;
@@ -22,6 +23,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -98,19 +100,19 @@ public class DatabaseTest {
                             document.html()
                     );
 
-            List<SearchChunk> chunks =
-                    chunker.performChunking(documentationPage);
+        List<SectionChunk> sectionChunks = new ArrayList<>();
 
-            /*searchIndexService.indexChunks(chunks);
+        List<SearchChunk> chunks =
+                chunker.performChunking(documentationPage, sectionChunks);
 
-             */
+        searchIndexService.indexChunks(page, chunks, sectionChunks);
 
-            persistenceService.markIndexed(
-                    page,
-                    contentHash
-            );
+        persistenceService.markPageIndexed(
+                page,
+                contentHash
+        );
 
-            System.out.println("Processed pages: " + counter.incrementAndGet());
+        System.out.println("Processed pages: " + counter.incrementAndGet());
 
     }
 
@@ -156,15 +158,17 @@ public class DatabaseTest {
                             document.html()
                     );
 
+            List<SectionChunk> sectionChunks = new ArrayList<>();
+
             List<SearchChunk> chunks =
-                    chunker.performChunking(documentationPage);
+                    chunker.performChunking(documentationPage, sectionChunks);
 
-            /*searchIndexService.indexChunks(chunks);
+            searchIndexService.indexChunks(page, chunks, sectionChunks);
 
-            persistenceService.markIndexed(
+            persistenceService.markPageIndexed(
                     page,
                     contentHash
-            );*/
+            );
 
             System.out.println("Processed pages: " + counter.incrementAndGet());
         });
