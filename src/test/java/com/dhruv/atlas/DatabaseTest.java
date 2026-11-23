@@ -100,12 +100,10 @@ public class DatabaseTest {
                             document.html()
                     );
 
-        List<SectionChunk> sectionChunks = new ArrayList<>();
+        List<SectionChunk> sectionChunks =
+                chunker.performChunking(documentationPage);
 
-        List<SearchChunk> chunks =
-                chunker.performChunking(documentationPage, sectionChunks);
-
-        searchIndexService.indexChunks(page, chunks, sectionChunks);
+        searchIndexService.indexChunks(page, sectionChunks);
 
         persistenceService.markPageIndexed(
                 page,
@@ -113,7 +111,6 @@ public class DatabaseTest {
         );
 
         System.out.println("Processed pages: " + counter.incrementAndGet());
-
     }
 
     //@Test
@@ -158,12 +155,10 @@ public class DatabaseTest {
                             document.html()
                     );
 
-            List<SectionChunk> sectionChunks = new ArrayList<>();
+            List<SectionChunk> sectionChunks = chunker
+                    .performChunking(documentationPage);
 
-            List<SearchChunk> chunks =
-                    chunker.performChunking(documentationPage, sectionChunks);
-
-            searchIndexService.indexChunks(page, chunks, sectionChunks);
+            searchIndexService.indexChunks(page, sectionChunks);
 
             persistenceService.markPageIndexed(
                     page,

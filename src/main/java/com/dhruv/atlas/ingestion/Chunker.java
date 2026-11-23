@@ -76,12 +76,10 @@ public class Chunker {
             @NonNull StringBuilder sectionContentBuffer,
             @NonNull Set<String> identifiers,
             @NonNull List<SearchChunk> currentSectionChunks,
-            @NonNull List<SearchChunk> allChunks,
             @NonNull List<SectionChunk> sectionChunks
     ) {
         if (!contentBuffer.isEmpty()) {
             SearchChunk chunk = buildChunk(page, contentBuffer, sectionPath, sectionUrl, identifiers);
-            allChunks.add(chunk);
             currentSectionChunks.add(chunk);
         }
 
@@ -95,11 +93,10 @@ public class Chunker {
         }
     }
 
-    public List<SearchChunk> performChunking(
-            @NonNull DocumentationPage documentationPage,
-            @NonNull List<SectionChunk> sectionChunks
+    public List<SectionChunk> performChunking(
+            @NonNull DocumentationPage documentationPage
     ) {
-        List<SearchChunk> allChunks = new ArrayList<>();
+        List<SectionChunk> sectionChunks = new ArrayList<>();
         List<SearchChunk> currentSectionChunks = new ArrayList<>();
 
         List<String> currentSectionPath = null;
@@ -124,7 +121,6 @@ public class Chunker {
                         sectionContentBuffer,
                         identifiers,
                         currentSectionChunks,
-                        allChunks,
                         sectionChunks
                 );
 
@@ -167,7 +163,6 @@ public class Chunker {
                         currentSectionUrl,
                         identifiers
                 );
-                allChunks.add(chunk);
                 currentSectionChunks.add(chunk);
 
                 contentBuffer = new StringBuilder();
@@ -198,11 +193,10 @@ public class Chunker {
                     sectionContentBuffer,
                     identifiers,
                     currentSectionChunks,
-                    allChunks,
                     sectionChunks
             );
         }
 
-        return allChunks;
+        return sectionChunks;
     }
 }
