@@ -27,6 +27,7 @@ public class Chunker {
 
     private @NonNull SearchChunk buildChunk(
             @NonNull DocumentationPage page,
+            @NonNull String sectionId,
             @NonNull StringBuilder contentBuffer,
             @NonNull List<String> sectionPath,
             String sectionUrl,
@@ -42,6 +43,7 @@ public class Chunker {
 
         return new SearchChunk(
                 chunkId,
+                sectionId,
                 text,
                 page.sourceUrl(),
                 sectionPath,
@@ -53,6 +55,7 @@ public class Chunker {
     }
 
     private @NonNull SectionChunk buildSectionChunk(
+            String sectionId,
             String sectionUrl,
             @NonNull List<String> sectionPath,
             @NonNull StringBuilder sectionContentBuffer,
@@ -61,6 +64,7 @@ public class Chunker {
         String contentHash = Utils.generateHash(sectionContentBuffer.toString().trim());
 
         return new SectionChunk(
+                sectionId,
                 sectionUrl,
                 sectionPath,
                 contentHash,
@@ -70,6 +74,7 @@ public class Chunker {
 
     private void flushSection(
             @NonNull DocumentationPage page,
+            @NonNull String sectionId,
             @NonNull List<String> sectionPath,
             String sectionUrl,
             @NonNull StringBuilder contentBuffer,
@@ -79,12 +84,20 @@ public class Chunker {
             @NonNull List<SectionChunk> sectionChunks
     ) {
         if (!contentBuffer.isEmpty()) {
-            SearchChunk chunk = buildChunk(page, contentBuffer, sectionPath, sectionUrl, identifiers);
+            SearchChunk chunk = buildChunk(
+                    page,
+                    sectionId,
+                    contentBuffer,
+                    sectionPath,
+                    sectionUrl,
+                    identifiers
+            );
             currentSectionChunks.add(chunk);
         }
 
         if (!currentSectionChunks.isEmpty()) {
             sectionChunks.add(buildSectionChunk(
+                    sectionId,
                     sectionUrl,
                     sectionPath,
                     sectionContentBuffer,
@@ -100,6 +113,7 @@ public class Chunker {
         List<SearchChunk> currentSectionChunks = new ArrayList<>();
 
         List<String> currentSectionPath = null;
+        String currentSectionId = null;
         String currentSectionUrl = null;
 
         StringBuilder contentBuffer = new StringBuilder();
@@ -115,6 +129,7 @@ public class Chunker {
             if (sectionChanged) {
                 flushSection(
                         documentationPage,
+                        currentSectionId,
                         currentSectionPath,
                         currentSectionUrl,
                         contentBuffer,
@@ -133,6 +148,8 @@ public class Chunker {
 
             if (sectionChanged || currentSectionPath == null) {
                 currentSectionPath = new ArrayList<>(blockSectionPath);
+                currentSectionId = generateSectionId(documentationPage.sourceUrl(), currentSectionPath);
+                //System.out.println("Chunker: " + documentationPage.sourceUrl() + " " + currentSectionPath);
             }
 
             if (cb.sectionUrl() != null && !cb.sectionUrl().isEmpty()) {
@@ -158,6 +175,7 @@ public class Chunker {
             if (!contentBuffer.isEmpty() && sizeExceeded) {
                 SearchChunk chunk = buildChunk(
                         documentationPage,
+                        currentSectionId,
                         contentBuffer,
                         currentSectionPath,
                         currentSectionUrl,
@@ -187,6 +205,7 @@ public class Chunker {
         if (currentSectionPath != null) {
             flushSection(
                     documentationPage,
+                    currentSectionId,
                     currentSectionPath,
                     currentSectionUrl,
                     contentBuffer,

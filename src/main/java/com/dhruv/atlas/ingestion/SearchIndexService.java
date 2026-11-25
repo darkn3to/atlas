@@ -1,40 +1,36 @@
 package com.dhruv.atlas.ingestion;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
-import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
-import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import com.dhruv.atlas.entity.DiscoveredPage;
 import com.dhruv.atlas.entity.DocumentationSection;
 import com.dhruv.atlas.exception.DocumentIngestionException;
 import com.dhruv.atlas.ingestion.model.PendingChunk;
 import com.dhruv.atlas.ingestion.model.SearchChunk;
 import com.dhruv.atlas.ingestion.model.SectionChunk;
+import com.dhruv.atlas.repository.ElasticSearchRepository;
 import com.dhruv.atlas.service.PersistenceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
 import java.util.*;
-
-import static com.dhruv.atlas.utils.Utils.*;
+import java.util.stream.Collectors;
 
 record SectionUpdate(String sectionId, String contentHash) {}
 
 @Slf4j
 @Service
 public class SearchIndexService {
-    private final ElasticsearchClient esClient;
-
     private final PersistenceService persistenceService;
 
+    private final ElasticSearchRepository elasticSearchRepository;
+
     public SearchIndexService(
-            ElasticsearchClient elasticsearchClient,
-            PersistenceService persistenceService
+            PersistenceService persistenceService,
+            ElasticSearchRepository elasticSearchRepository
     ) {
-        this.esClient = elasticsearchClient;
         this.persistenceService = persistenceService;
+        this.elasticSearchRepository = elasticSearchRepository;
     }
 
     public BulkResponse indexChunks(DiscoveredPage page, List<SectionChunk> sectionChunks) {
@@ -42,21 +38,38 @@ public class SearchIndexService {
             return null;
         }
 
-        List<PendingChunk> pendingChunks = new ArrayList<>();
+        Set<String> incomingSectionIds = sectionChunks.stream()
+                .map(SectionChunk::sectionId)
+                .collect(Collectors.toSet());
+
+        List<String> existingSectionIds =
+                persistenceService.findSectionIdsByPageId(
+                        page.getId()
+                );
+
+        existingSectionIds.removeAll(incomingSectionIds);
+
+        List<SearchChunk> pendingInserts = new ArrayList<>();
+
+        List<PendingChunk> pendingDeletes = new ArrayList<>();
 
         List<SectionUpdate> modifiedSections = new ArrayList<>(sectionChunks.size());
 
-        BulkRequest.Builder bulkBuilder = new BulkRequest.Builder();
+        for (String deletedSectionId : existingSectionIds) {
+            List<String> chunkIds = elasticSearchRepository
+                    .findChunkIdsBySectionId(deletedSectionId);
+
+            for (String chunkId : chunkIds) {
+                pendingDeletes.add(
+                        new PendingChunk(deletedSectionId, chunkId)
+                );
+            }
+        }
 
         for (SectionChunk sectionChunk : sectionChunks) {
-            String sectionId = generateSectionId(
-                    sectionChunk.sectionUrl(),
-                    sectionChunk.sectionPath()
-            );
-
             DocumentationSection documentationSection =
                     persistenceService.registerDocumentationSection(
-                            sectionId,
+                            sectionChunk.sectionId(),
                             page,
                             sectionChunk.sectionPath().getLast(),
                             sectionChunk.sectionUrl()
@@ -73,62 +86,70 @@ public class SearchIndexService {
             log.debug("Processing section: {} from page: {}",
                     sectionChunk.sectionPath().getLast(), page.getUrl());
 
-            modifiedSections.add(new SectionUpdate(sectionId, sectionChunk.contentHash()));
+            modifiedSections.add(new SectionUpdate(sectionChunk.sectionId(), sectionChunk.contentHash()));
+
+            Set<String> oldChunkIds = new HashSet<>(elasticSearchRepository
+                    .findChunkIdsBySectionId(sectionChunk.sectionId()));
+
+            Set<String> newChunkIds = sectionChunk.chunks()
+                    .stream()
+                    .map(SearchChunk::chunkId)
+                    .collect(Collectors.toSet());
+
+            Set<String> toIndex = new HashSet<>(newChunkIds);
+            toIndex.removeAll(oldChunkIds);
+
+            Set<String> toDelete = new HashSet<>(oldChunkIds);
+            toDelete.removeAll(newChunkIds);
+
+            System.out.println("Old chunks: " + oldChunkIds);
+            System.out.println("New chunks: " + newChunkIds);
+            System.out.println("To Index: " + toIndex);
+            System.out.println("To delete: " + toDelete);
+
+            for (String chunkId : toDelete) {
+                pendingDeletes.add(
+                        new PendingChunk(sectionChunk.sectionId(), chunkId)
+                );
+            }
 
             for (SearchChunk searchChunk : sectionChunk.chunks()) {
-                bulkBuilder.operations(operation -> operation
-                        .index(index -> index
-                                .index("developer_docs4")
-                                .id(searchChunk.chunkID())
-                                .document(searchChunk)));
+                if (!toIndex.contains(searchChunk.chunkId())) {
+                    continue;
+                }
 
-                pendingChunks.add(new PendingChunk(sectionId, searchChunk.chunkID()));
+                pendingInserts.add(searchChunk);
             }
-        }
-
-        if (pendingChunks.isEmpty()) {
-            return null;
         }
 
         try {
-            BulkResponse bulkResponse = esClient.bulk(bulkBuilder.build());
-            List<BulkResponseItem> items = bulkResponse.items();
-            Set<String> failedSections = Collections.emptySet();
+            Set<String> failedSections = new HashSet<>();
 
-            if (bulkResponse.errors()) {
-                failedSections = new HashSet<>(modifiedSections.size());
-                int failureCount = 0;
-                int itemCount = items.size();
+            BulkResponse bulkResponse = elasticSearchRepository.indexChunks(pendingInserts, failedSections);
 
-                for (int i = 0; i < itemCount; i++) {
-                    BulkResponseItem item = items.get(i);
-                    if (item.error() != null) {
-                        failureCount++;
-                        PendingChunk pending = pendingChunks.get(i);
-                        failedSections.add(pending.sectionId());
-                        log.error(
-                                "Failed to index chunk {} belonging to section {}: {}",
-                                pending.chunkId(),
-                                pending.sectionId(),
-                                item.error().reason()
-                        );
-                    }
-                }
-
-                log.debug("Elasticsearch rejected {} documents in the bulk request.", failureCount);
-            }
+            elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
 
             for (SectionUpdate update : modifiedSections) {
                 if (failedSections.contains(update.sectionId())) {
-                    log.warn("Skipping database update for failed section: {}", update.sectionId());
+                    log.warn(
+                            "Skipping database update for failed section: {}",
+                            update.sectionId()
+                    );
                     continue;
                 }
-                persistenceService.markSectionIndexed(update.sectionId(), update.contentHash());
+
+                persistenceService.markSectionIndexed(
+                        update.sectionId(),
+                        update.contentHash()
+                );
             }
 
             return bulkResponse;
-        } catch (IOException | ElasticsearchException e) {
-            throw new DocumentIngestionException("Unable to send documents to Elasticsearch.", e);
+        } catch (ElasticsearchException e) {
+            throw new DocumentIngestionException(
+                    "Unable to process Elasticsearch indexing/deletion.",
+                    e
+            );
         }
     }
 }

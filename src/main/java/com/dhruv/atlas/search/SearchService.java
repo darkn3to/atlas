@@ -12,6 +12,7 @@ import com.dhruv.atlas.exception.SearchServiceException;
 import com.dhruv.atlas.ingestion.embeddings.EmbeddingService;
 import com.dhruv.atlas.ingestion.parser.DocumentationHtmlParserService;
 import org.jspecify.annotations.NonNull;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -19,7 +20,6 @@ import java.util.*;
 
 @Service
 public class SearchService {
-
     private final int RRF_K = 60;
 
     private final ElasticsearchClient esClient;
@@ -83,7 +83,7 @@ public class SearchService {
 
                 response.add(SearchResult.builder()
                         .chunkId(hit.id())
-                        .sectionId(doc.chunkID())
+                        .sectionId(doc.chunkId())
                         .pageTitle(doc.pageTitle())
                         .sectionPath(doc.sectionPath())
                         .content(doc.textContent())
@@ -126,7 +126,7 @@ public class SearchService {
 
                 response.add(SearchResult.builder()
                         .chunkId(hit.id())
-                        .sectionId(doc.chunkID())
+                        .sectionId(doc.chunkId())
                         .pageTitle(doc.pageTitle())
                         .sectionPath(doc.sectionPath())
                         .content(doc.textContent())

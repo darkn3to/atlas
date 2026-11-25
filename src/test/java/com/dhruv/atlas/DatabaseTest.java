@@ -15,6 +15,7 @@ import com.dhruv.atlas.ingestion.parser.HtmlContentExtractorService;
 import com.dhruv.atlas.repository.DocumentationSectionRepository;
 import com.dhruv.atlas.service.PersistenceService;
 import com.dhruv.atlas.utils.Utils;
+import com.fasterxml.jackson.annotation.ObjectIdGenerators;
 import lombok.extern.slf4j.Slf4j;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.dhruv.atlas.utils.Utils.fetchDocument;
@@ -67,38 +70,38 @@ public class DatabaseTest {
         src.setSourceUrl("https://redis.io/docs/latest/sitemap.xml");
 
         DiscoveredPage page = persistenceService.registerDiscoveredPage(
-                    src,
-                    url,
-                    OffsetDateTime.now(ZoneOffset.UTC)
-            );
+                src,
+                url,
+                OffsetDateTime.now(ZoneOffset.UTC)
+        );
 
-            Document document = fetchDocument(url);
+        Document document = fetchDocument(url);
 
-            var result = htmlContentExtractorService.extract(
-                    url,
-                    document.html()
-            );
+        var result = htmlContentExtractorService.extract(
+                url,
+                document.html()
+        );
 
-            if (result.html() == null || result.html().isBlank()) {
-                log.warn("No content extracted from page: {}. ", url);
-                return;
-            }
+        if (result.html() == null || result.html().isBlank()) {
+            log.warn("No content extracted from page: {}. ", url);
+            return;
+        }
 
-            String contentHash = Utils.generateHash(result.html());
+        String contentHash = Utils.generateHash(result.html());
 
-            if (contentHash.equals(page.getContentHash())) {
-                log.debug("Skipping unchanged page: {}. ", url);
-                return;
-            }
+        if (contentHash.equals(page.getContentHash())) {
+            log.debug("Skipping unchanged page: {}. ", url);
+            return;
+        }
 
-            log.debug("Processing page: {}. ", url);
+        log.debug("Processing page: {}. ", url);
 
-            DocumentationPage documentationPage =
-                    documentationHtmlParserService.parse(
-                            url,
-                            result.html(),
-                            document.html()
-                    );
+        DocumentationPage documentationPage =
+                documentationHtmlParserService.parse(
+                        url,
+                        result.html(),
+                        document.html()
+                );
 
         List<SectionChunk> sectionChunks =
                 chunker.performChunking(documentationPage);

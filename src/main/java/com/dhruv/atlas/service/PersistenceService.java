@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class PersistenceService {
@@ -43,12 +44,18 @@ public class PersistenceService {
         return ingestionSourceRepository.findAllByOrderByIdAsc();
     }
 
+    public Set<String> findUrlsBySourceId(int id) {
+        return discoveredPageRepository.findUrlsBySourceId(id);
+    }
+
+    public List<Integer> findIdsBySourceIdAndUrls(int source_id, Set<String> deletedPageUrls) {
+        return discoveredPageRepository.findIdsBySourceIdAndUrls(source_id, deletedPageUrls);
+    }
     public DiscoveredPage registerDiscoveredPage(
             IngestionSource source,
             String url,
             OffsetDateTime lastModified
     ) {
-
         DiscoveredPage page = discoveredPageRepository
                 .findBySourceAndUrl(source, url)
                 .orElseGet(() -> {
@@ -100,5 +107,9 @@ public class PersistenceService {
         );
 
         documentationSectionRepository.save(documentationSection);
+    }
+
+    public List<String> findSectionIdsByPageId(int pageId) {
+        return documentationSectionRepository.findSectionIdsByPageId(pageId);
     }
 }

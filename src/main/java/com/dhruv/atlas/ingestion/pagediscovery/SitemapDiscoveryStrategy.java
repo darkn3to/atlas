@@ -2,6 +2,8 @@ package com.dhruv.atlas.ingestion.pagediscovery;
 
 import com.dhruv.atlas.entity.IngestionSource;
 import com.dhruv.atlas.exception.DocumentIngestionException;
+import com.dhruv.atlas.ingestion.model.PendingChunk;
+import com.dhruv.atlas.repository.ElasticSearchRepository;
 import com.dhruv.atlas.service.PersistenceService;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
@@ -16,7 +18,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
-import java.util.List;
+import java.util.*;
 import java.util.function.Consumer;
 
 @Slf4j
@@ -24,8 +26,14 @@ import java.util.function.Consumer;
 public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
     private final PersistenceService persistenceService;
 
-    public SitemapDiscoveryStrategy(PersistenceService persistenceService) {
+    private final ElasticSearchRepository elasticSearchRepository;
+
+    public SitemapDiscoveryStrategy(
+            PersistenceService persistenceService,
+            ElasticSearchRepository elasticSearchRepository
+    ) {
         this.persistenceService = persistenceService;
+        this.elasticSearchRepository = elasticSearchRepository;
     }
 
     @Override
@@ -37,9 +45,46 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
 
         for (IngestionSource source : sources) {
+            Set<String> existingPageUrls = persistenceService.findUrlsBySourceId(source.getId());
+            Set<String> incomingPageUrls = new HashSet<>();
+
+            Consumer<DiscoveredPage> trackingConsumer = page -> {
+                incomingPageUrls.add(page.url());
+                pageConsumer.accept(page);
+            };
+
             try (InputStream sitemapStream = URI.create(source.getSourceUrl()).toURL().openStream()) {
-                log.info("Streaming sitemap: {}", source.getSourceUrl());
-                parseSitemapStream(source, factory, sitemapStream, pageConsumer);
+                log.debug("Streaming sitemap: {}", source.getSourceUrl());
+                parseSitemapStream(source, factory, sitemapStream, trackingConsumer);
+
+                existingPageUrls.removeAll(incomingPageUrls);
+
+                List<Integer> deletedPageIds =
+                        existingPageUrls.isEmpty()
+                                ? Collections.emptyList()
+                                : persistenceService.findIdsBySourceIdAndUrls(
+                                source.getId(),
+                                existingPageUrls
+                        );
+
+                for (Integer pageId : deletedPageIds) {
+                    List<String> deletedSectionIds =
+                            persistenceService.findSectionIdsByPageId(pageId);
+
+                    List<PendingChunk> pendingDeletes = new ArrayList<>();
+
+                    for (String sectionId : deletedSectionIds) {
+
+                        List<String> chunkIds = elasticSearchRepository
+                                .findChunkIdsBySectionId(sectionId);
+
+                        for (String chunkId : chunkIds) {
+                            pendingDeletes.add(
+                                    new PendingChunk(sectionId, chunkId)
+                            );
+                        }
+                    }
+                }
             } catch (Exception exe) {
                 throw new DocumentIngestionException(
                         "Failed processing sitemap: " + source.getSourceUrl(), exe);
