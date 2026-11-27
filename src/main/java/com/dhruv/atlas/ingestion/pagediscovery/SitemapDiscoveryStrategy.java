@@ -74,7 +74,6 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
                     List<PendingChunk> pendingDeletes = new ArrayList<>();
 
                     for (String sectionId : deletedSectionIds) {
-
                         List<String> chunkIds = elasticSearchRepository
                                 .findChunkIdsBySectionId(sectionId);
 
@@ -83,6 +82,18 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
                                     new PendingChunk(sectionId, chunkId)
                             );
                         }
+                    }
+
+                    Set<String> failedSections = new HashSet<>();
+                    elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
+
+                    if (failedSections.isEmpty()) {
+                        persistenceService.deleteDiscoveredPage(pageId);
+                    } else {
+                        log.warn(
+                                "Skipping deletion of page {} because some chunks failed to delete.",
+                                pageId
+                        );
                     }
                 }
             } catch (Exception exe) {
@@ -140,4 +151,75 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
             return LocalDate.parse(lastMod).atStartOfDay().atOffset(ZoneOffset.UTC);
         }
     }
+
+
+
+
+
+   /* public void discoverFromUrls(
+            Map<Integer, List<String>> predefinedUrlsBySourceId,
+            Consumer<DiscoveredPage> pageConsumer
+    ) {
+        List<IngestionSource> sources = persistenceService.getIngestionSources();
+
+        for (IngestionSource source : sources) {
+            Set<String> existingPageUrls = persistenceService.findUrlsBySourceId(source.getId());
+            Set<String> incomingPageUrls = new HashSet<>();
+
+            List<String> configuredUrls = predefinedUrlsBySourceId.getOrDefault(
+                    source.getId(),
+                    Collections.emptyList()
+            );
+
+            for (String url : configuredUrls) {
+                if (url == null || url.isBlank()) {
+                    continue;
+                }
+
+                DiscoveredPage page = new DiscoveredPage(source, url, null);
+                incomingPageUrls.add(page.url());
+                pageConsumer.accept(page);
+            }
+
+            cleanupDeletedPages(source.getId(), existingPageUrls, incomingPageUrls);
+        }
+    }
+
+    private void cleanupDeletedPages(
+            int sourceId,
+            Set<String> existingPageUrls,
+            Set<String> incomingPageUrls
+    ) {
+        existingPageUrls.removeAll(incomingPageUrls);
+
+        List<Integer> deletedPageIds = existingPageUrls.isEmpty()
+                ? Collections.emptyList()
+                : persistenceService.findIdsBySourceIdAndUrls(sourceId, existingPageUrls);
+
+        for (Integer pageId : deletedPageIds) {
+            List<String> deletedSectionIds = persistenceService.findSectionIdsByPageId(pageId);
+
+            List<PendingChunk> pendingDeletes = new ArrayList<>();
+
+            for (String sectionId : deletedSectionIds) {
+                List<String> chunkIds = elasticSearchRepository.findChunkIdsBySectionId(sectionId);
+
+                for (String chunkId : chunkIds) {
+                    pendingDeletes.add(new PendingChunk(sectionId, chunkId));
+                }
+            }
+
+            Set<String> failedSections = new HashSet<>();
+            elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
+
+            if (failedSections.isEmpty()) {
+                persistenceService.deleteDiscoveredPage(pageId);
+            } else {
+                log.warn(
+                        "Skipping deletion of page {} because some chunks failed to delete.",
+                        pageId
+                );
+            }
+        }
+    }*/
 }

@@ -3,6 +3,7 @@ package com.dhruv.atlas.repository;
 import com.dhruv.atlas.entity.DiscoveredPage;
 import com.dhruv.atlas.entity.IngestionSource;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -33,4 +34,11 @@ public interface DiscoveredPageRepository extends JpaRepository<DiscoveredPage, 
             @Param("sourceId") Integer sourceId,
             @Param("deletedPageUrls") Collection<String> deletedPageUrls
     );
+
+    @Modifying
+    @Query(value = """
+        DELETE FROM discovered_page
+        WHERE id = :pageId
+        """, nativeQuery = true)
+    void deleteByPageId(@Param("pageId") int pageId);
 }

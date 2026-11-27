@@ -124,10 +124,16 @@ public class SearchIndexService {
 
         try {
             Set<String> failedSections = new HashSet<>();
-
             BulkResponse bulkResponse = elasticSearchRepository.indexChunks(pendingInserts, failedSections);
 
             elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
+
+            List<String> successfullyDeletedSectionIds = existingSectionIds.stream()
+                    .filter(sectionId -> !failedSections.contains(sectionId))
+                    .toList();
+            if (!successfullyDeletedSectionIds.isEmpty()) {
+                persistenceService.deleteSectionsByIds(successfullyDeletedSectionIds);
+            }
 
             for (SectionUpdate update : modifiedSections) {
                 if (failedSections.contains(update.sectionId())) {

@@ -20,15 +20,5 @@ public interface DocumentationSectionRepository extends JpaRepository<Documentat
     )
     List<String> findSectionIdsByPageId(@Param("pageId") int pageId);
 
-    /*@Query(value = """
-        SELECT ds.id
-        FROM documentation_section ds
-        JOIN discovered_page dp ON dp.id = ds.page_id
-        WHERE dp.source_id = :sourceId
-          AND dp.url IN (:deletedPageUrls)
-        """, nativeQuery = true)
-    List<String> findSectionIdsByPageUrls(
-            @Param("sourceId") Long sourceId,
-            @Param("deletedPageUrls") Collection<String> deletedPageUrls
-    );*/
+    void deleteDocumentationSectionsByIdIn(List<String> sectionIds);
 }

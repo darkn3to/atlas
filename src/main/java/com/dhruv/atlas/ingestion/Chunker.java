@@ -5,6 +5,7 @@ import com.dhruv.atlas.ingestion.model.*;
 import com.dhruv.atlas.utils.Utils;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.springframework.stereotype.Service;
 
 import java.util.*;
 
@@ -12,17 +13,14 @@ import static com.dhruv.atlas.utils.Utils.generateChunkId;
 import static com.dhruv.atlas.utils.Utils.generateSectionId;
 
 @Slf4j
-//@Service
+@Service
 public class Chunker {
-    private final int maxChunkSize;
+    private final int MAX_CHUNK_SIZE = 2000;
+
     private final EmbeddingService embeddingService;
 
-    public Chunker(int maxChunkSize, @NonNull EmbeddingService embeddingService) {
-        if (maxChunkSize <= 0) {
-            throw new IllegalArgumentException("maxChunkSize must be positive, got: " + maxChunkSize);
-        }
-        this.maxChunkSize = maxChunkSize;
-        this.embeddingService = Objects.requireNonNull(embeddingService, "embeddingService must not be null");
+    public Chunker(EmbeddingService embeddingService) {
+        this.embeddingService = embeddingService;
     }
 
     private @NonNull SearchChunk buildChunk(
@@ -170,7 +168,7 @@ public class Chunker {
             String blockContent = rawContent.trim();
 
             int separatorLength = contentBuffer.isEmpty() ? 0 : 2;
-            boolean sizeExceeded = (contentBuffer.length() + separatorLength + blockContent.length()) > maxChunkSize;
+            boolean sizeExceeded = (contentBuffer.length() + separatorLength + blockContent.length()) > MAX_CHUNK_SIZE;
 
             if (!contentBuffer.isEmpty() && sizeExceeded) {
                 SearchChunk chunk = buildChunk(

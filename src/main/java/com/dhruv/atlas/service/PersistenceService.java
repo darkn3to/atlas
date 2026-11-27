@@ -7,6 +7,7 @@ import com.dhruv.atlas.repository.DiscoveredPageRepository;
 import com.dhruv.atlas.repository.DocumentationSectionRepository;
 import com.dhruv.atlas.repository.IngestionSourceRepository;
 import jakarta.persistence.EntityNotFoundException;
+import jakarta.transaction.Transactional;
 import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Service;
 
@@ -51,6 +52,7 @@ public class PersistenceService {
     public List<Integer> findIdsBySourceIdAndUrls(int source_id, Set<String> deletedPageUrls) {
         return discoveredPageRepository.findIdsBySourceIdAndUrls(source_id, deletedPageUrls);
     }
+
     public DiscoveredPage registerDiscoveredPage(
             IngestionSource source,
             String url,
@@ -69,6 +71,11 @@ public class PersistenceService {
         page.setLastSeenAt(OffsetDateTime.now(ZoneOffset.UTC));
 
         return discoveredPageRepository.save(page);
+    }
+
+    @Transactional
+    public void deleteDiscoveredPage(int pageId) {
+        discoveredPageRepository.deleteByPageId(pageId);
     }
 
     public void markPageIndexed(@NonNull DiscoveredPage page,
@@ -107,6 +114,11 @@ public class PersistenceService {
         );
 
         documentationSectionRepository.save(documentationSection);
+    }
+
+    @Transactional
+    public void deleteSectionsByIds(List<String> sectionIds) {
+        documentationSectionRepository.deleteDocumentationSectionsByIdIn(sectionIds);
     }
 
     public List<String> findSectionIdsByPageId(int pageId) {
