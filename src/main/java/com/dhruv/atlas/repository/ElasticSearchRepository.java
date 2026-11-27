@@ -150,7 +150,7 @@ public class ElasticSearchRepository {
         }
     }
 
-    public void deleteChunks(
+    public BulkResponse deleteChunks(
             @NonNull List<PendingChunk> pendingDeletes,
             Set<String> failedSections
     ) {
@@ -172,7 +172,7 @@ public class ElasticSearchRepository {
         }
 
         if (eligibleDeletes.isEmpty()) {
-            return;
+            return null;
         }
         try {
             BulkResponse deleteResponse =
@@ -197,6 +197,8 @@ public class ElasticSearchRepository {
                     );
                 }
             }
+
+            return deleteResponse;
         } catch (IOException | ElasticsearchException e) {
             throw new DocumentIngestionException(
                     "Failed to execute Elasticsearch bulk deletion.",

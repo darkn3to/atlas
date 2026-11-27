@@ -33,26 +33,24 @@ public class SearchIndexService {
         this.elasticSearchRepository = elasticSearchRepository;
     }
 
-    public BulkResponse indexChunks(DiscoveredPage page, List<SectionChunk> sectionChunks) {
+    public boolean indexChunks(DiscoveredPage page, List<SectionChunk> sectionChunks) {
         if (sectionChunks == null || sectionChunks.isEmpty()) {
-            return null;
+            return true;
         }
 
         Set<String> incomingSectionIds = sectionChunks.stream()
                 .map(SectionChunk::sectionId)
                 .collect(Collectors.toSet());
 
-        List<String> existingSectionIds =
-                persistenceService.findSectionIdsByPageId(
-                        page.getId()
+        Set<String> existingSectionIds =
+                new HashSet<>(persistenceService.findSectionIdsByPageId(
+                        page.getId())
                 );
 
         existingSectionIds.removeAll(incomingSectionIds);
 
         List<SearchChunk> pendingInserts = new ArrayList<>();
-
         List<PendingChunk> pendingDeletes = new ArrayList<>();
-
         List<SectionUpdate> modifiedSections = new ArrayList<>(sectionChunks.size());
 
         for (String deletedSectionId : existingSectionIds) {
@@ -75,8 +73,10 @@ public class SearchIndexService {
                             sectionChunk.sectionUrl()
                     );
 
-            if (sectionChunk.contentHash()
-                    .equals(documentationSection.getContentHash())) {
+            if (Objects.equals(
+                    sectionChunk.contentHash(),
+                    documentationSection.getContentHash())
+            ) {
                 log.debug("Skipping unchanged section: {}",
                         sectionChunk.sectionPath().getLast());
 
@@ -102,11 +102,6 @@ public class SearchIndexService {
             Set<String> toDelete = new HashSet<>(oldChunkIds);
             toDelete.removeAll(newChunkIds);
 
-            System.out.println("Old chunks: " + oldChunkIds);
-            System.out.println("New chunks: " + newChunkIds);
-            System.out.println("To Index: " + toIndex);
-            System.out.println("To delete: " + toDelete);
-
             for (String chunkId : toDelete) {
                 pendingDeletes.add(
                         new PendingChunk(sectionChunk.sectionId(), chunkId)
@@ -124,13 +119,19 @@ public class SearchIndexService {
 
         try {
             Set<String> failedSections = new HashSet<>();
-            BulkResponse bulkResponse = elasticSearchRepository.indexChunks(pendingInserts, failedSections);
 
-            elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
+            BulkResponse insertResponse = !pendingInserts.isEmpty()
+                    ? elasticSearchRepository.indexChunks(pendingInserts, failedSections)
+                    : null;
+
+            BulkResponse deleteResponse = !pendingDeletes.isEmpty()
+                    ? elasticSearchRepository.deleteChunks(pendingDeletes, failedSections)
+                    : null;
 
             List<String> successfullyDeletedSectionIds = existingSectionIds.stream()
                     .filter(sectionId -> !failedSections.contains(sectionId))
                     .toList();
+
             if (!successfullyDeletedSectionIds.isEmpty()) {
                 persistenceService.deleteSectionsByIds(successfullyDeletedSectionIds);
             }
@@ -150,7 +151,11 @@ public class SearchIndexService {
                 );
             }
 
-            return bulkResponse;
+            boolean hasInsertErrors = insertResponse != null && insertResponse.errors();
+            boolean hasDeleteErrors = deleteResponse != null && deleteResponse.errors();
+
+            boolean hasErrors = hasInsertErrors || hasDeleteErrors || !failedSections.isEmpty();
+            return !hasErrors;
         } catch (ElasticsearchException e) {
             throw new DocumentIngestionException(
                     "Unable to process Elasticsearch indexing/deletion.",
