@@ -1,22 +1,23 @@
 package com.dhruv.atlas.ingestion;
 
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
-import co.elastic.clients.elasticsearch.core.BulkResponse;
 import com.dhruv.atlas.entity.DiscoveredPage;
 import com.dhruv.atlas.entity.DocumentationSection;
+import com.dhruv.atlas.entity.PendingSectionOperation;
 import com.dhruv.atlas.exception.DocumentIngestionException;
 import com.dhruv.atlas.ingestion.model.PendingChunk;
 import com.dhruv.atlas.ingestion.model.SearchChunk;
 import com.dhruv.atlas.ingestion.model.SectionChunk;
+import com.dhruv.atlas.ingestion.model.SectionUpdate;
 import com.dhruv.atlas.repository.ElasticSearchRepository;
+import com.dhruv.atlas.repository.PendingSectionOperationRepository;
 import com.dhruv.atlas.service.PersistenceService;
+import com.dhruv.atlas.service.TransactionOutboxService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
 import java.util.stream.Collectors;
-
-record SectionUpdate(String sectionId, String contentHash) {}
 
 @Slf4j
 @Service
@@ -25,68 +26,104 @@ public class SearchIndexService {
 
     private final ElasticSearchRepository elasticSearchRepository;
 
+    private final TransactionOutboxService transactionOutboxService;
+
+    private final PendingSectionOperationRepository pendingSectionOperationRepository;
+
     public SearchIndexService(
             PersistenceService persistenceService,
-            ElasticSearchRepository elasticSearchRepository
+            ElasticSearchRepository elasticSearchRepository,
+            TransactionOutboxService transactionOutboxService, PendingSectionOperationRepository pendingSectionOperationRepository
     ) {
         this.persistenceService = persistenceService;
         this.elasticSearchRepository = elasticSearchRepository;
+        this.transactionOutboxService = transactionOutboxService;
+        this.pendingSectionOperationRepository = pendingSectionOperationRepository;
     }
 
-    public boolean indexChunks(DiscoveredPage page, List<SectionChunk> sectionChunks) {
-        if (sectionChunks == null || sectionChunks.isEmpty()) {
-            return true;
+    public void indexChunks(
+            DiscoveredPage page,
+            List<SectionChunk> sectionChunks,
+            String targetContentHash
+    ) {
+        if (sectionChunks == null) {
+            return;
         }
 
         Set<String> incomingSectionIds = sectionChunks.stream()
                 .map(SectionChunk::sectionId)
                 .collect(Collectors.toSet());
 
-        Set<String> existingSectionIds =
-                new HashSet<>(persistenceService.findSectionIdsByPageId(
-                        page.getId())
-                );
+        Set<String> indexedSectionIds = new HashSet<>(
+                persistenceService.findSectionIdsByPageId(page.getId())
+        );
+
+        Set<String> pendingSectionIds =
+                pendingSectionOperationRepository.findPendingUpsertSectionIds(page.getId());
+
+        Set<String> existingSectionIds = new HashSet<>(indexedSectionIds);
+        existingSectionIds.addAll(pendingSectionIds);
 
         existingSectionIds.removeAll(incomingSectionIds);
 
         List<SearchChunk> pendingInserts = new ArrayList<>();
         List<PendingChunk> pendingDeletes = new ArrayList<>();
-        List<SectionUpdate> modifiedSections = new ArrayList<>(sectionChunks.size());
+        List<SectionUpdate> sectionUpdates = new ArrayList<>(
+                existingSectionIds.size() + sectionChunks.size()
+        );
 
         for (String deletedSectionId : existingSectionIds) {
-            List<String> chunkIds = elasticSearchRepository
-                    .findChunkIdsBySectionId(deletedSectionId);
-
-            for (String chunkId : chunkIds) {
-                pendingDeletes.add(
-                        new PendingChunk(deletedSectionId, chunkId)
+            if (indexedSectionIds.contains(deletedSectionId)) {
+                sectionUpdates.add(
+                        new SectionUpdate(
+                                deletedSectionId,
+                                "DELETE",
+                                null,
+                                null,
+                                null
+                        )
                 );
+
+                List<String> chunkIds = elasticSearchRepository
+                        .findChunkIdsBySectionId(deletedSectionId);
+
+                for (String chunkId : chunkIds) {
+                    pendingDeletes.add(
+                            new PendingChunk(deletedSectionId, chunkId)
+                    );
+                }
             }
         }
 
         for (SectionChunk sectionChunk : sectionChunks) {
-            DocumentationSection documentationSection =
-                    persistenceService.registerDocumentationSection(
-                            sectionChunk.sectionId(),
-                            page,
-                            sectionChunk.sectionPath().getLast(),
-                            sectionChunk.sectionUrl()
+            String sectionId = sectionChunk.sectionId();
+            String incomingHash = sectionChunk.contentHash();
+
+            Optional<PendingSectionOperation> pendingOperation =
+                    pendingSectionOperationRepository.findPendingOperation(
+                            page.getId(), sectionId
                     );
 
-            if (Objects.equals(
-                    sectionChunk.contentHash(),
-                    documentationSection.getContentHash())
-            ) {
-                log.debug("Skipping unchanged section: {}",
-                        sectionChunk.sectionPath().getLast());
+            boolean needsUpsert;
 
-                continue;
+            if (pendingOperation.isPresent()) {
+                PendingSectionOperation pending = pendingOperation.get();
+                if ("DELETE".equals(pending.getOperationType())) {
+                    needsUpsert = true;
+                } else {
+                    needsUpsert = !incomingHash.equals(pending.getContentHash());
+                }
+            } else {
+                Optional<DocumentationSection> existingSection =
+                        persistenceService.findDocumentationSection(
+                                sectionId
+                        );
+
+                needsUpsert = existingSection.isEmpty()
+                        || !incomingHash.equals(
+                        existingSection.get().getContentHash()
+                );
             }
-
-            log.debug("Processing section: {} from page: {}",
-                    sectionChunk.sectionPath().getLast(), page.getUrl());
-
-            modifiedSections.add(new SectionUpdate(sectionChunk.sectionId(), sectionChunk.contentHash()));
 
             Set<String> oldChunkIds = new HashSet<>(elasticSearchRepository
                     .findChunkIdsBySectionId(sectionChunk.sectionId()));
@@ -97,10 +134,27 @@ public class SearchIndexService {
                     .collect(Collectors.toSet());
 
             Set<String> toIndex = new HashSet<>(newChunkIds);
-            toIndex.removeAll(oldChunkIds);
+            if (!needsUpsert) {
+                toIndex.removeAll(oldChunkIds);
+            }
 
             Set<String> toDelete = new HashSet<>(oldChunkIds);
             toDelete.removeAll(newChunkIds);
+
+            boolean hasChunkChanges =
+                    !toIndex.isEmpty() || !toDelete.isEmpty();
+
+            if (needsUpsert || hasChunkChanges) {
+                sectionUpdates.add(
+                        new SectionUpdate(
+                                sectionId,
+                                "UPSERT",
+                                sectionChunk.heading(),
+                                sectionChunk.sectionUrl(),
+                                incomingHash
+                        )
+                );
+            }
 
             for (String chunkId : toDelete) {
                 pendingDeletes.add(
@@ -118,44 +172,16 @@ public class SearchIndexService {
         }
 
         try {
-            Set<String> failedSections = new HashSet<>();
-
-            BulkResponse insertResponse = !pendingInserts.isEmpty()
-                    ? elasticSearchRepository.indexChunks(pendingInserts, failedSections)
-                    : null;
-
-            BulkResponse deleteResponse = !pendingDeletes.isEmpty()
-                    ? elasticSearchRepository.deleteChunks(pendingDeletes, failedSections)
-                    : null;
-
-            List<String> successfullyDeletedSectionIds = existingSectionIds.stream()
-                    .filter(sectionId -> !failedSections.contains(sectionId))
-                    .toList();
-
-            if (!successfullyDeletedSectionIds.isEmpty()) {
-                persistenceService.deleteSectionsByIds(successfullyDeletedSectionIds);
-            }
-
-            for (SectionUpdate update : modifiedSections) {
-                if (failedSections.contains(update.sectionId())) {
-                    log.warn(
-                            "Skipping database update for failed section: {}",
-                            update.sectionId()
-                    );
-                    continue;
-                }
-
-                persistenceService.markSectionIndexed(
-                        update.sectionId(),
-                        update.contentHash()
+            if (!pendingInserts.isEmpty() || !pendingDeletes.isEmpty() || !sectionUpdates.isEmpty()) {
+                transactionOutboxService.createOutboxEvent(
+                        page,
+                        "REINDEX_PAGE",
+                        pendingInserts,
+                        pendingDeletes,
+                        sectionUpdates,
+                        targetContentHash
                 );
             }
-
-            boolean hasInsertErrors = insertResponse != null && insertResponse.errors();
-            boolean hasDeleteErrors = deleteResponse != null && deleteResponse.errors();
-
-            boolean hasErrors = hasInsertErrors || hasDeleteErrors || !failedSections.isEmpty();
-            return !hasErrors;
         } catch (ElasticsearchException e) {
             throw new DocumentIngestionException(
                     "Unable to process Elasticsearch indexing/deletion.",

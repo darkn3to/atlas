@@ -55,6 +55,7 @@ public class Chunker {
     private @NonNull SectionChunk buildSectionChunk(
             String sectionId,
             String sectionUrl,
+            String heading,
             @NonNull List<String> sectionPath,
             @NonNull StringBuilder sectionContentBuffer,
             @NonNull List<SearchChunk> chunks
@@ -64,6 +65,7 @@ public class Chunker {
         return new SectionChunk(
                 sectionId,
                 sectionUrl,
+                heading,
                 sectionPath,
                 contentHash,
                 List.copyOf(chunks)
@@ -97,6 +99,7 @@ public class Chunker {
             sectionChunks.add(buildSectionChunk(
                     sectionId,
                     sectionUrl,
+                    sectionPath.getLast(),
                     sectionPath,
                     sectionContentBuffer,
                     currentSectionChunks

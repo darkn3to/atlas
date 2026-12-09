@@ -2,7 +2,9 @@ package com.dhruv.atlas.repository;
 
 import com.dhruv.atlas.entity.DiscoveredPage;
 import com.dhruv.atlas.entity.IngestionSource;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -30,7 +32,7 @@ public interface DiscoveredPageRepository extends JpaRepository<DiscoveredPage, 
         WHERE source_id = :sourceId
           AND url IN (:deletedPageUrls)
         """, nativeQuery = true)
-    List<Integer> findIdsBySourceIdAndUrls(
+    List<Long> findIdsBySourceIdAndUrls(
             @Param("sourceId") Integer sourceId,
             @Param("deletedPageUrls") Collection<String> deletedPageUrls
     );
@@ -40,5 +42,15 @@ public interface DiscoveredPageRepository extends JpaRepository<DiscoveredPage, 
         DELETE FROM discovered_page
         WHERE id = :pageId
         """, nativeQuery = true)
-    void deleteByPageId(@Param("pageId") int pageId);
+    void deleteByPageId(@Param("pageId") Long pageId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    SELECT p
+    FROM DiscoveredPage p
+    WHERE p.id = :pageId
+""")
+    Optional<DiscoveredPage> findByIdForUpdate(
+            @Param("pageId") Long pageId
+    );
 }

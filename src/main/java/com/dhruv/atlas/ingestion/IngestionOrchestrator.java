@@ -1,8 +1,6 @@
 package com.dhruv.atlas.ingestion;
 
-import co.elastic.clients.elasticsearch.core.BulkResponse;
 import com.dhruv.atlas.entity.DiscoveredPage;
-import com.dhruv.atlas.ingestion.embeddings.EmbeddingService;
 import com.dhruv.atlas.ingestion.model.DocumentationPage;
 import com.dhruv.atlas.ingestion.model.SectionChunk;
 import com.dhruv.atlas.ingestion.pagediscovery.SitemapDiscoveryStrategy;
@@ -89,11 +87,7 @@ public class IngestionOrchestrator {
                 List<SectionChunk> sectionChunks = chunker
                         .performChunking(documentationPage);
 
-                boolean indexedWithoutErrors = searchIndexService.indexChunks(page, sectionChunks);
-                if (indexedWithoutErrors) {
-                    persistenceService
-                            .markPageIndexed(page, contentHash);
-                }
+                searchIndexService.indexChunks(page, sectionChunks, contentHash);
 
                 System.out.println("Processed pages: " + counter.incrementAndGet());
             } catch (Exception e) {

@@ -15,6 +15,7 @@ import com.dhruv.atlas.ingestion.model.SearchChunk;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -109,10 +110,11 @@ public class ElasticSearchRepository {
         BulkRequest.Builder bulkBuilder = new BulkRequest.Builder();
 
         for (SearchChunk searchChunk : pendingInserts) {
+            String chunkId = searchChunk.chunkId();
             bulkBuilder.operations(operation -> operation
                     .index(index -> index
                             .index("developer_docs4")
-                            .id(searchChunk.chunkId())
+                            .id(chunkId)
                             .document(searchChunk)));
         }
 
@@ -130,12 +132,12 @@ public class ElasticSearchRepository {
                 BulkResponseItem item = items.get(i);
 
                 if (item.error() != null) {
-                    SearchChunk pending = pendingInserts.get(i);
-                    failedSections.add(pending.sectionId());
+                    SearchChunk chunk = pendingInserts.get(i);
+                    failedSections.add(chunk.sectionId());
                     log.error(
                             "Failed to index chunk {} belonging to section {}: {}",
-                            pending.chunkId(),
-                            pending.sectionId(),
+                            chunk.chunkId(),
+                            chunk.sectionId(),
                             item.error().reason()
                     );
                 }

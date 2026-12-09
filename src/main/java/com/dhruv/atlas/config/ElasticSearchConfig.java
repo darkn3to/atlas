@@ -34,14 +34,12 @@ public class ElasticSearchConfig {
         }
 
         try {
-            ElasticsearchClient esClient = ElasticsearchClient.of(b -> b
+            return ElasticsearchClient.of(b -> b
                     .host(serverUrl)
                     .usernameAndPassword("elastic", "elastic")
                     .sslContext(sslContext)
             );
-            esClient.info();
-            return esClient;
-        } catch (IOException | ElasticsearchException e) {
+        } catch (ElasticsearchException e) {
             throw new IllegalStateException(
                     "Unable to establish connection with Elasticsearch. " +
                             "Ensure it is running and the connection configuration is correct.", e);

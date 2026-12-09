@@ -2,7 +2,9 @@ package com.dhruv.atlas;
 
 import com.dhruv.atlas.entity.DiscoveredPage;
 import com.dhruv.atlas.entity.IngestionSource;
+import com.dhruv.atlas.entity.Outbox;
 import com.dhruv.atlas.ingestion.Chunker;
+import com.dhruv.atlas.ingestion.IngestionOrchestrator;
 import com.dhruv.atlas.ingestion.SearchIndexService;
 import com.dhruv.atlas.ingestion.embeddings.EmbeddingService;
 import com.dhruv.atlas.ingestion.model.DocumentationPage;
@@ -12,18 +14,27 @@ import com.dhruv.atlas.ingestion.parser.DocumentationHtmlParserService;
 import com.dhruv.atlas.ingestion.parser.HtmlContentExtractorService;
 import com.dhruv.atlas.repository.DocumentationSectionRepository;
 import com.dhruv.atlas.service.PersistenceService;
+import com.dhruv.atlas.service.TransactionOutboxWorkerService;
 import com.dhruv.atlas.utils.Utils;
 import lombok.extern.slf4j.Slf4j;
 import org.jsoup.nodes.Document;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.dhruv.atlas.utils.Utils.fetchDocument;
+import static org.assertj.core.api.Fail.fail;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Slf4j
 @SpringBootTest
@@ -45,6 +56,9 @@ public class DatabaseTest {
 
     @Autowired
     private DocumentationHtmlParserService documentationHtmlParserService;
+
+    @Autowired
+    TransactionOutboxWorkerService worker;
 
     @Autowired
     private SitemapDiscoveryStrategy sitemapDiscoveryStrategy;
@@ -101,10 +115,10 @@ public class DatabaseTest {
         List<SectionChunk> sectionChunks =
                 chunker.performChunking(documentationPage);
 
-        searchIndexService.indexChunks(page, sectionChunks);
+        searchIndexService.indexChunks(page, sectionChunks, contentHash);
 
         persistenceService.markPageIndexed(
-                page,
+                page.getId(),
                 contentHash
         );
 
@@ -156,10 +170,10 @@ public class DatabaseTest {
             List<SectionChunk> sectionChunks = chunker
                     .performChunking(documentationPage);
 
-            searchIndexService.indexChunks(page, sectionChunks);
+            searchIndexService.indexChunks(page, sectionChunks, contentHash);
 
             persistenceService.markPageIndexed(
-                    page,
+                    page.getId(),
                     contentHash
             );
 
@@ -167,13 +181,27 @@ public class DatabaseTest {
         });
     }
 
-    /*@Test
+    @Test
+    void test4() throws InterruptedException {
+        CountDownLatch jobClaimed = new CountDownLatch(1);
+        CountDownLatch allowWorkerToContinue = new CountDownLatch(1);
+
+        /*worker.processNextJob(jobClaimed, allowWorkerToContinue, true);
+
+        jobClaimed.await();
+        Thread.sleep(65000);
+        allowWorkerToContinue.countDown();
+        worker.processNextJob(jobClaimed, allowWorkerToContinue, false);*/
+        worker.processNextJob();
+    }
+
+    //@Test
     void testFlowFromUrls() {
         AtomicInteger counter = new AtomicInteger(0);
-        
 
         Map<Integer, List<String>> predefinedUrlsBySourceId = Map.of(
                 1, List.of(
+                        "http://localhost:8081/sample.html",
                         "http://localhost:8081/sample2.html"
                 )
         );
@@ -218,14 +246,9 @@ public class DatabaseTest {
             List<SectionChunk> sectionChunks = chunker
                     .performChunking(documentationPage);
 
-            searchIndexService.indexChunks(page, sectionChunks);
-
-            persistenceService.markPageIndexed(
-                    page,
-                    contentHash
-            );
+            searchIndexService.indexChunks(page, sectionChunks, contentHash);
 
             System.out.println("Processed pages: " + counter.incrementAndGet());
         });
-    }*/
+    }
 }

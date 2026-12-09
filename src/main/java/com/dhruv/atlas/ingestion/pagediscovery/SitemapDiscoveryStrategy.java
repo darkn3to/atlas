@@ -59,7 +59,7 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
 
                 existingPageUrls.removeAll(incomingPageUrls);
 
-                List<Integer> deletedPageIds =
+                List<Long> deletedPageIds =
                         existingPageUrls.isEmpty()
                                 ? Collections.emptyList()
                                 : persistenceService.findIdsBySourceIdAndUrls(
@@ -67,7 +67,7 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
                                 existingPageUrls
                         );
 
-                for (Integer pageId : deletedPageIds) {
+                for (Long pageId : deletedPageIds) {
                     List<String> deletedSectionIds =
                             persistenceService.findSectionIdsByPageId(pageId);
 
@@ -156,7 +156,7 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
 
 
 
-   /* public void discoverFromUrls(
+    public void discoverFromUrls(
             Map<Integer, List<String>> predefinedUrlsBySourceId,
             Consumer<DiscoveredPage> pageConsumer
     ) {
@@ -192,11 +192,11 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
     ) {
         existingPageUrls.removeAll(incomingPageUrls);
 
-        List<Integer> deletedPageIds = existingPageUrls.isEmpty()
+        List<Long> deletedPageIds = existingPageUrls.isEmpty()
                 ? Collections.emptyList()
                 : persistenceService.findIdsBySourceIdAndUrls(sourceId, existingPageUrls);
 
-        for (Integer pageId : deletedPageIds) {
+        for (Long pageId : deletedPageIds) {
             List<String> deletedSectionIds = persistenceService.findSectionIdsByPageId(pageId);
 
             List<PendingChunk> pendingDeletes = new ArrayList<>();
@@ -221,5 +221,5 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
                 );
             }
         }
-    }*/
+    }
 }

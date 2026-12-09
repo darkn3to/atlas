@@ -18,7 +18,7 @@ public interface DocumentationSectionRepository extends JpaRepository<Documentat
         """,
             nativeQuery = true
     )
-    List<String> findSectionIdsByPageId(@Param("pageId") int pageId);
+    List<String> findSectionIdsByPageId(@Param("pageId") Long pageId);
 
     void deleteDocumentationSectionsByIdIn(List<String> sectionIds);
 }

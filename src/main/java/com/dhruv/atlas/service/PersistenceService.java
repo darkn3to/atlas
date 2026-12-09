@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -49,7 +50,7 @@ public class PersistenceService {
         return discoveredPageRepository.findUrlsBySourceId(id);
     }
 
-    public List<Integer> findIdsBySourceIdAndUrls(int source_id, Set<String> deletedPageUrls) {
+    public List<Long> findIdsBySourceIdAndUrls(int source_id, Set<String> deletedPageUrls) {
         return discoveredPageRepository.findIdsBySourceIdAndUrls(source_id, deletedPageUrls);
     }
 
@@ -74,16 +75,23 @@ public class PersistenceService {
     }
 
     @Transactional
-    public void deleteDiscoveredPage(int pageId) {
+    public void deleteDiscoveredPage(Long pageId) {
         discoveredPageRepository.deleteByPageId(pageId);
     }
 
-    public void markPageIndexed(@NonNull DiscoveredPage page,
-                            String contentHash) {
+    @Transactional
+    public void markPageIndexed(Long pageId, String contentHash) {
+        DiscoveredPage page = discoveredPageRepository.findById(pageId)
+                .orElseThrow(() ->
+                        new IllegalStateException("Page not found: " + pageId)
+                );
+
         page.setContentHash(contentHash);
         page.setLastIndexedAt(OffsetDateTime.now(ZoneOffset.UTC));
+    }
 
-        discoveredPageRepository.save(page);
+    public Optional<DocumentationSection> findDocumentationSection(String sectionId) {
+        return documentationSectionRepository.findById(sectionId);
     }
 
     public DocumentationSection registerDocumentationSection(
@@ -97,6 +105,24 @@ public class PersistenceService {
         documentationSection.setDiscoveredPage(page);
         documentationSection.setHeading(heading);
         documentationSection.setSectionUrl(sectionUrl);
+
+        return documentationSectionRepository.save(documentationSection);
+    }
+
+    public DocumentationSection indexChunk(
+            String sectionId,
+            DiscoveredPage page,
+            String heading,
+            String sectionUrl,
+            String contentHash
+    ) {
+        DocumentationSection documentationSection = new DocumentationSection();
+        documentationSection.setId(sectionId);
+        documentationSection.setDiscoveredPage(page);
+        documentationSection.setHeading(heading);
+        documentationSection.setSectionUrl(sectionUrl);
+        documentationSection.setContentHash(contentHash);
+        documentationSection.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
 
         return documentationSectionRepository.save(documentationSection);
     }
@@ -121,7 +147,7 @@ public class PersistenceService {
         documentationSectionRepository.deleteDocumentationSectionsByIdIn(sectionIds);
     }
 
-    public List<String> findSectionIdsByPageId(int pageId) {
+    public List<String> findSectionIdsByPageId(Long pageId) {
         return documentationSectionRepository.findSectionIdsByPageId(pageId);
     }
 }
