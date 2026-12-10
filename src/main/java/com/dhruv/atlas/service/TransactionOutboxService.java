@@ -233,9 +233,19 @@ public class TransactionOutboxService {
     @Transactional
     @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.MINUTES)
     public void recoverStaleJobs() {
-        OffsetDateTime staleThreshold = OffsetDateTime
-                .now(ZoneOffset.UTC)
-                .minusMinutes(RECOVER_JOBS_AFTER);
-        log.info("{} stale jobs recovered. ", outboxRepository.recoverJobs(staleThreshold, OffsetDateTime.now(ZoneOffset.UTC)));
+        try {
+            OffsetDateTime staleThreshold = OffsetDateTime
+                    .now(ZoneOffset.UTC)
+                    .minusMinutes(RECOVER_JOBS_AFTER);
+            log.info(
+                    "{} stale jobs recovered.",
+                    outboxRepository.recoverJobs(
+                            staleThreshold,
+                            OffsetDateTime.now(ZoneOffset.UTC)
+                    )
+            );
+        } catch (Exception e) {
+            log.error("Failed recovering stale outbox jobs. The scheduler will continue.", e);
+        }
     }
 }

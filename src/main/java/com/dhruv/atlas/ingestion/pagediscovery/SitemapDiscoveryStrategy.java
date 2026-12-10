@@ -1,7 +1,6 @@
 package com.dhruv.atlas.ingestion.pagediscovery;
 
 import com.dhruv.atlas.entity.IngestionSource;
-import com.dhruv.atlas.exception.DocumentIngestionException;
 import com.dhruv.atlas.ingestion.model.PendingChunk;
 import com.dhruv.atlas.repository.ElasticSearchRepository;
 import com.dhruv.atlas.service.PersistenceService;
@@ -38,67 +37,47 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
 
     @Override
     public void discover(Consumer<DiscoveredPage> pageConsumer) {
-        List<IngestionSource> sources = persistenceService.getIngestionSources();
+        List<IngestionSource> sources;
+        try {
+            sources = persistenceService.getIngestionSources();
+        } catch (Exception e) {
+            log.error("Failed loading ingestion sources. Skipping sitemap discovery.", e);
+            return;
+        }
 
-        XMLInputFactory factory = XMLInputFactory.newInstance();
-        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        XMLInputFactory factory;
+        try {
+            factory = XMLInputFactory.newInstance();
+            factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+            factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        } catch (Exception e) {
+            log.error("Failed initializing the sitemap parser. Skipping sitemap discovery.", e);
+            return;
+        }
 
         for (IngestionSource source : sources) {
-            Set<String> existingPageUrls = persistenceService.findUrlsBySourceId(source.getId());
-            Set<String> incomingPageUrls = new HashSet<>();
+            try {
+                Set<String> existingPageUrls =
+                        persistenceService.findUrlsBySourceId(source.getId());
+                Set<String> incomingPageUrls = new HashSet<>();
 
-            Consumer<DiscoveredPage> trackingConsumer = page -> {
-                incomingPageUrls.add(page.url());
-                pageConsumer.accept(page);
-            };
+                Consumer<DiscoveredPage> trackingConsumer = page -> {
+                    incomingPageUrls.add(page.url());
+                    pageConsumer.accept(page);
+                };
 
-            try (InputStream sitemapStream = URI.create(source.getSourceUrl()).toURL().openStream()) {
-                log.debug("Streaming sitemap: {}", source.getSourceUrl());
-                parseSitemapStream(source, factory, sitemapStream, trackingConsumer);
-
-                existingPageUrls.removeAll(incomingPageUrls);
-
-                List<Long> deletedPageIds =
-                        existingPageUrls.isEmpty()
-                                ? Collections.emptyList()
-                                : persistenceService.findIdsBySourceIdAndUrls(
-                                source.getId(),
-                                existingPageUrls
-                        );
-
-                for (Long pageId : deletedPageIds) {
-                    List<String> deletedSectionIds =
-                            persistenceService.findSectionIdsByPageId(pageId);
-
-                    List<PendingChunk> pendingDeletes = new ArrayList<>();
-
-                    for (String sectionId : deletedSectionIds) {
-                        List<String> chunkIds = elasticSearchRepository
-                                .findChunkIdsBySectionId(sectionId);
-
-                        for (String chunkId : chunkIds) {
-                            pendingDeletes.add(
-                                    new PendingChunk(sectionId, chunkId)
-                            );
-                        }
-                    }
-
-                    Set<String> failedSections = new HashSet<>();
-                    elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
-
-                    if (failedSections.isEmpty()) {
-                        persistenceService.deleteDiscoveredPage(pageId);
-                    } else {
-                        log.warn(
-                                "Skipping deletion of page {} because some chunks failed to delete.",
-                                pageId
-                        );
-                    }
+                try (InputStream sitemapStream = URI.create(source.getSourceUrl())
+                        .toURL().openStream()) {
+                    log.debug("Streaming sitemap: {}", source.getSourceUrl());
+                    parseSitemapStream(source, factory, sitemapStream, trackingConsumer);
                 }
+                cleanupDeletedPages(source.getId(), existingPageUrls, incomingPageUrls);
             } catch (Exception exe) {
-                throw new DocumentIngestionException(
-                        "Failed processing sitemap: " + source.getSourceUrl(), exe);
+                log.error(
+                        "Failed processing sitemap {}. Skipping to next source.",
+                        source.getSourceUrl(),
+                        exe
+                );
             }
         }
     }
@@ -160,28 +139,47 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
             Map<Integer, List<String>> predefinedUrlsBySourceId,
             Consumer<DiscoveredPage> pageConsumer
     ) {
-        List<IngestionSource> sources = persistenceService.getIngestionSources();
+        List<IngestionSource> sources;
+        try {
+            sources = persistenceService.getIngestionSources();
+        } catch (Exception e) {
+            log.error("Failed loading ingestion sources. Skipping configured URL discovery.", e);
+            return;
+        }
 
         for (IngestionSource source : sources) {
-            Set<String> existingPageUrls = persistenceService.findUrlsBySourceId(source.getId());
-            Set<String> incomingPageUrls = new HashSet<>();
+            try {
+                Set<String> existingPageUrls =
+                        persistenceService.findUrlsBySourceId(source.getId());
+                Set<String> incomingPageUrls = new HashSet<>();
 
-            List<String> configuredUrls = predefinedUrlsBySourceId.getOrDefault(
-                    source.getId(),
-                    Collections.emptyList()
-            );
+                List<String> configuredUrls = predefinedUrlsBySourceId.getOrDefault(
+                        source.getId(),
+                        Collections.emptyList()
+                );
 
-            for (String url : configuredUrls) {
-                if (url == null || url.isBlank()) {
-                    continue;
+                for (String url : configuredUrls) {
+                    if (url == null || url.isBlank()) {
+                        continue;
+                    }
+
+                    try {
+                        DiscoveredPage page = new DiscoveredPage(source, url, null);
+                        incomingPageUrls.add(page.url());
+                        pageConsumer.accept(page);
+                    } catch (Exception e) {
+                        log.error("Failed processing configured page {}. Skipping it.", url, e);
+                    }
                 }
 
-                DiscoveredPage page = new DiscoveredPage(source, url, null);
-                incomingPageUrls.add(page.url());
-                pageConsumer.accept(page);
+                cleanupDeletedPages(source.getId(), existingPageUrls, incomingPageUrls);
+            } catch (Exception e) {
+                log.error(
+                        "Failed processing configured URLs for source {}. Skipping to next source.",
+                        source.getId(),
+                        e
+                );
             }
-
-            cleanupDeletedPages(source.getId(), existingPageUrls, incomingPageUrls);
         }
     }
 
@@ -197,28 +195,33 @@ public class SitemapDiscoveryStrategy implements PageDiscoveryStrategy {
                 : persistenceService.findIdsBySourceIdAndUrls(sourceId, existingPageUrls);
 
         for (Long pageId : deletedPageIds) {
-            List<String> deletedSectionIds = persistenceService.findSectionIdsByPageId(pageId);
+            try {
+                List<String> deletedSectionIds =
+                        persistenceService.findSectionIdsByPageId(pageId);
+                List<PendingChunk> pendingDeletes = new ArrayList<>();
 
-            List<PendingChunk> pendingDeletes = new ArrayList<>();
+                for (String sectionId : deletedSectionIds) {
+                    List<String> chunkIds =
+                            elasticSearchRepository.findChunkIdsBySectionId(sectionId);
 
-            for (String sectionId : deletedSectionIds) {
-                List<String> chunkIds = elasticSearchRepository.findChunkIdsBySectionId(sectionId);
-
-                for (String chunkId : chunkIds) {
-                    pendingDeletes.add(new PendingChunk(sectionId, chunkId));
+                    for (String chunkId : chunkIds) {
+                        pendingDeletes.add(new PendingChunk(sectionId, chunkId));
+                    }
                 }
-            }
 
-            Set<String> failedSections = new HashSet<>();
-            elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
+                Set<String> failedSections = new HashSet<>();
+                elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
 
-            if (failedSections.isEmpty()) {
-                persistenceService.deleteDiscoveredPage(pageId);
-            } else {
-                log.warn(
-                        "Skipping deletion of page {} because some chunks failed to delete.",
-                        pageId
-                );
+                if (failedSections.isEmpty()) {
+                    persistenceService.deleteDiscoveredPage(pageId);
+                } else {
+                    log.warn(
+                            "Skipping deletion of page {} because some chunks failed to delete.",
+                            pageId
+                    );
+                }
+            } catch (Exception e) {
+                log.error("Failed cleaning up deleted page {}. Skipping it.", pageId, e);
             }
         }
     }
