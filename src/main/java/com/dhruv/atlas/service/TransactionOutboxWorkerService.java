@@ -3,18 +3,18 @@ package com.dhruv.atlas.service;
 import com.dhruv.atlas.entity.Outbox;
 import com.dhruv.atlas.entity.PendingChunkOperation;
 import com.dhruv.atlas.entity.PendingSectionOperation;
-import com.dhruv.atlas.exception.DocumentIngestionException;
 import com.dhruv.atlas.ingestion.model.PendingChunk;
 import com.dhruv.atlas.ingestion.model.SearchChunk;
 import com.dhruv.atlas.repository.ElasticSearchRepository;
 import jakarta.transaction.Transactional;
+import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.*;
-import java.util.concurrent.CountDownLatch;
 
+@Slf4j
 @Service
 public class TransactionOutboxWorkerService{
     private final TransactionOutboxService transactionOutboxService;
@@ -33,22 +33,32 @@ public class TransactionOutboxWorkerService{
     }
 
     public void processNextJob(){
-        Optional<Outbox> optionalJob = transactionOutboxService.claimJob();
+        Optional<Outbox> optionalJob;
+        try {
+            optionalJob = transactionOutboxService.claimJob();
+        } catch (Exception e) {
+            log.error("Failed to claim an outbox job. The worker will continue on its next run.", e);
+            return;
+        }
 
         if (optionalJob.isEmpty()) {
             return;
         }
-/*
-
-        if (flag) {
-            l1.countDown();
-            l2.await();
-            return;
-        }
-*/
 
         Outbox job = optionalJob.get();
+        try {
+            processJob(job);
+        } catch (Exception e) {
+            log.error("Failed processing outbox job {}. Scheduling a retry.", job.getId(), e);
+            try {
+                transactionOutboxService.scheduleRetry(job.getId(), job.getClaimToken());
+            } catch (Exception retryException) {
+                log.error("Failed scheduling a retry for outbox job {}.", job.getId(), retryException);
+            }
+        }
+    }
 
+    private void processJob(Outbox job) {
         List<PendingSectionOperation> sectionOperations =
                 transactionOutboxService.findSectionOperationsByOutbox_Id(job.getId());
         List<PendingChunkOperation> chunkOperations =
@@ -60,29 +70,23 @@ public class TransactionOutboxWorkerService{
 
         for (PendingChunkOperation operation : chunkOperations) {
             if (Objects.equals(operation.getOperationType(), "INDEX")) {
-                SearchChunk searchChunk = objectMapper.treeToValue(operation.getPayload(), SearchChunk.class);
+                SearchChunk searchChunk =
+                        objectMapper.treeToValue(operation.getPayload(), SearchChunk.class);
                 pendingInserts.add(searchChunk);
-            }
-            else if (Objects.equals(operation.getOperationType(), "DELETE")) {
-                pendingDeletes.add(new PendingChunk(operation.getSectionId(), operation.getChunkId()));
+            } else if (Objects.equals(operation.getOperationType(), "DELETE")) {
+                pendingDeletes.add(
+                        new PendingChunk(operation.getSectionId(), operation.getChunkId())
+                );
             }
         }
 
-        try {
-            elasticSearchRepository.indexChunks(
-                    pendingInserts, failedSections
-            );
-            elasticSearchRepository.deleteChunks(
-                    pendingDeletes, failedSections
-            );
-        } catch (DocumentIngestionException e) {
-            transactionOutboxService.scheduleRetry(job.getId(), job.getClaimToken());
-            return;
-        }
+        elasticSearchRepository.indexChunks(pendingInserts, failedSections);
+        elasticSearchRepository.deleteChunks(pendingDeletes, failedSections);
 
         if (!failedSections.isEmpty()) {
-            transactionOutboxService.scheduleRetry(job.getId(), job.getClaimToken());
-            return;
+            throw new IllegalStateException(
+                    "Elasticsearch operations failed for sections: " + failedSections
+            );
         }
 
         CompleteJob complete = new CompleteJob();

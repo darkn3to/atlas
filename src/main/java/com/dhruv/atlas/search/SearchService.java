@@ -1,21 +1,18 @@
 package com.dhruv.atlas.search;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
-import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.query_dsl.Operator;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import com.dhruv.atlas.dto.SearchApiResponse;
 import com.dhruv.atlas.dto.SearchResult;
-import com.dhruv.atlas.ingestion.model.SearchChunk;
 import com.dhruv.atlas.exception.SearchServiceException;
+import com.dhruv.atlas.ingestion.model.SearchChunk;
 import com.dhruv.atlas.ingestion.embeddings.EmbeddingService;
 import com.dhruv.atlas.ingestion.parser.DocumentationHtmlParserService;
 import org.jspecify.annotations.NonNull;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
 import java.util.*;
 
 @Service
@@ -36,12 +33,13 @@ public class SearchService {
             throw new IllegalArgumentException("Query must not be blank. ");
         }
 
-        DocumentationHtmlParserService documentationHtmlParserService = new DocumentationHtmlParserService();
-
-        List<String> identifiers = documentationHtmlParserService.extractIdentifiersFromUserQuery(query);
-
         List<SearchResult> response = new ArrayList<>();
         try {
+            DocumentationHtmlParserService documentationHtmlParserService =
+                    new DocumentationHtmlParserService();
+            List<String> identifiers =
+                    documentationHtmlParserService.extractIdentifiersFromUserQuery(query);
+
             SearchResponse<SearchChunk> searchResponse = esClient.search(s -> s
                             .index("developer_docs3")
                             .size(10)
@@ -93,8 +91,11 @@ public class SearchService {
                         .build());
             }
             return new SearchApiResponse(query, response);
-        } catch (ElasticsearchException | IOException e) {
-            throw new SearchServiceException("Unable to query Elasticsearch. ", e);
+        } catch (Exception e) {
+            throw new SearchServiceException(
+                    "Unable to query search index: " + e.getMessage(),
+                    e
+            );
         }
     }
 
@@ -103,10 +104,9 @@ public class SearchService {
             throw new IllegalArgumentException("Query must not be blank. ");
         }
 
-        List<Float> searchQueryEmbedding = embeddingService.generateEmbeddings(query);
-
         List<SearchResult> response = new ArrayList<>();
         try {
+            List<Float> searchQueryEmbedding = embeddingService.generateEmbeddings(query);
             SearchResponse<SearchChunk> searchResponse = esClient.search(s -> s
                             .index("developer_docs3")
                             .knn(k -> k
@@ -136,8 +136,11 @@ public class SearchService {
                         .build());
             }
             return new SearchApiResponse(query, response);
-        } catch (ElasticsearchException | IOException e) {
-            throw new SearchServiceException("Unable to query Elasticsearch. ", e);
+        } catch (Exception e) {
+            throw new SearchServiceException(
+                    "Unable to perform vector search: " + e.getMessage(),
+                    e
+            );
         }
     }
 
@@ -165,38 +168,42 @@ public class SearchService {
     }
 
     public SearchApiResponse hybridSearch(String query) {
-        List<SearchResult> bm25Results = search(query).getResults();
-        List<SearchResult> vectorResults = vectorSearch(query).getResults();
-
-        HashMap<String, SearchResult> resultsById = new HashMap<>();
-
-        Map<String, Integer> bm25Ranks = new HashMap<>();
-        Map<String, Integer> vectorRanks = new HashMap<>();
-        Map<String, Double> rrfScores = new HashMap<>();
-
-        addRanks(bm25Results, bm25Ranks, rrfScores, resultsById);
-        addRanks(vectorResults, vectorRanks, rrfScores, resultsById);
-
-        List<SearchResult> hybridResults = new ArrayList<>();
-
-        for (Map.Entry<String, Double> entry : rrfScores.entrySet()) {
-            SearchResult result = resultsById.get(entry.getKey());
-            double rrfScore = entry.getValue();
-            /*System.out.printf(
-                    "%s | BM25 rank: %d | Vector rank: %d | RRF: %.6f%n",
-                    result.getId(),
-                    bm25Ranks.get(result.getId()),
-                    vectorRanks.get(result.getId()),
-                    rrfScore
-            );*/
-            result.setScore(rrfScore);
-            hybridResults.add(result);
+        if (query == null || query.isBlank()) {
+            throw new IllegalArgumentException("Query must not be blank. ");
         }
 
-        hybridResults.sort(
-                (a, b) -> Double.compare(b.getScore(), a.getScore())
-        );
+        try {
+            List<SearchResult> bm25Results = search(query).getResults();
+            List<SearchResult> vectorResults = vectorSearch(query).getResults();
 
-        return new SearchApiResponse(query, hybridResults);
+            HashMap<String, SearchResult> resultsById = new HashMap<>();
+            Map<String, Integer> bm25Ranks = new HashMap<>();
+            Map<String, Integer> vectorRanks = new HashMap<>();
+            Map<String, Double> rrfScores = new HashMap<>();
+
+            addRanks(bm25Results, bm25Ranks, rrfScores, resultsById);
+            addRanks(vectorResults, vectorRanks, rrfScores, resultsById);
+
+            List<SearchResult> hybridResults = new ArrayList<>();
+
+            for (Map.Entry<String, Double> entry : rrfScores.entrySet()) {
+                SearchResult result = resultsById.get(entry.getKey());
+                result.setScore(entry.getValue());
+                hybridResults.add(result);
+            }
+
+            hybridResults.sort(
+                    (a, b) -> Double.compare(b.getScore(), a.getScore())
+            );
+
+            return new SearchApiResponse(query, hybridResults);
+        } catch (SearchServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new SearchServiceException(
+                    "Unable to perform hybrid search: " + e.getMessage(),
+                    e
+            );
+        }
     }
 }
