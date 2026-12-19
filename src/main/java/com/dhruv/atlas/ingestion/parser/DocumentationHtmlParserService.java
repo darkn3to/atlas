@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
 @Slf4j
 @Service
 public class DocumentationHtmlParserService {
+    private record HeadingEntry(int level, String text) {}
+
     private static final Pattern HEADING_PATTERN =
             Pattern.compile("h([1-6])");
 
@@ -72,16 +74,6 @@ public class DocumentationHtmlParserService {
         if (link == null) {
             return null;
         }
-
-        /*System.out.println(element.text());
-        System.out.println(link.attr("href"));
-        System.out.println();
-        System.out.println();
-        System.out.println();
-        System.out.println();
-        System.out.println();
-        System.out.println();
-        System.out.println();*/
 
         return link.attr("href");
     }
@@ -246,7 +238,7 @@ public class DocumentationHtmlParserService {
         return extractedIdentifiers;
     }
 
-    public void visit(@NonNull Element element, DocumentationPage documentationPage, List<String> headingStack) {
+    private void visit(@NonNull Element element, DocumentationPage documentationPage, List<HeadingEntry> headingStack) {
         String tag = element.normalName();
         Matcher matcher = HEADING_PATTERN.matcher(tag);
 
@@ -255,16 +247,16 @@ public class DocumentationHtmlParserService {
             String heading = element.text().trim();
             if (heading.isBlank()) return;
 
-            while (headingStack.size() >= level) {
+            while (!headingStack.isEmpty() && headingStack.getLast().level() >= level) {
                 headingStack.removeLast();
             }
-            headingStack.add(heading);
+            headingStack.add(new HeadingEntry(level, heading));
 
-            Set<String> headingIdentifiers = extractHeadingIdentifiers(headingStack);
+            Set<String> headingIdentifiers = extractHeadingIdentifiers(headingStack.stream().map(HeadingEntry::text).toList());
             List<String> identifiers = extractIdentifiers(element);
             headingIdentifiers.addAll(identifiers);
 
-            documentationPage.blocks().add(new ContentBlock(ContentType.HEADING, heading, (short) level, new ArrayList<>(headingStack), extractSectionLinks(element), null, extractLinks(element), List.copyOf(headingIdentifiers)));
+            documentationPage.blocks().add(new ContentBlock(ContentType.HEADING, heading, (short) level, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), extractSectionLinks(element), null, extractLinks(element), List.copyOf(headingIdentifiers)));
             return;
         }
 
@@ -272,26 +264,27 @@ public class DocumentationHtmlParserService {
             case "code":
                 String code = extractCode(element);
                 if (code.isBlank()) return;
-                documentationPage.blocks().add(new ContentBlock(ContentType.CODE_BLOCK, code, (short) 0, new ArrayList<>(headingStack), null, extractLanguage(element), extractLinks(element), extractIdentifiers(element)));
+                documentationPage.blocks().add(new ContentBlock(ContentType.CODE_BLOCK, code, (short) 0, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), null, extractLanguage(element), extractLinks(element), extractIdentifiers(element)));
                 return;
             case "p":
-                String text = element.wholeText();
+                /*String text = element.wholeText();*/
+                String text = element.text();
                 if (text.isBlank()) return;
-                documentationPage.blocks().add(new ContentBlock(ContentType.PARAGRAPH, text, (short) 0, new ArrayList<>(headingStack), null, null, extractLinks(element), extractIdentifiers(element)));
+                documentationPage.blocks().add(new ContentBlock(ContentType.PARAGRAPH, text, (short) 0, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), null, null, extractLinks(element), extractIdentifiers(element)));
                 return;
             case "ul", "ol":
                 String content = extractList(element);
                 if (content.isBlank()) return;
-                documentationPage.blocks().add(new ContentBlock(ContentType.LIST, content, (short) 0, new ArrayList<>(headingStack), null, null, extractLinks(element), extractIdentifiers(element)));
+                documentationPage.blocks().add(new ContentBlock(ContentType.LIST, content, (short) 0, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), null, null, extractLinks(element), extractIdentifiers(element)));
                 return;
             case "table":
                 String table = extractTable(element);
                 if (table.isBlank()) return;
-                documentationPage.blocks().add(new ContentBlock(ContentType.TABLE, table, (short) 0, new ArrayList<>(headingStack), null, null, extractLinks(element), extractIdentifiers(element)));
+                documentationPage.blocks().add(new ContentBlock(ContentType.TABLE, table, (short) 0, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), null, null, extractLinks(element), extractIdentifiers(element)));
                 return;
             case "a":
                 if (element.hasAttr("href") && !element.attr("href").toLowerCase().startsWith("#")) {
-                    documentationPage.blocks().add(new ContentBlock(ContentType.LINK, element.text().trim(), (short) 0, new ArrayList<>(headingStack), null, null, extractLinks(element), extractIdentifiers(element)));
+                    documentationPage.blocks().add(new ContentBlock(ContentType.LINK, element.text().trim(), (short) 0, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), null, null, extractLinks(element), extractIdentifiers(element)));
                 }
                 return;
             case "pre":
@@ -320,8 +313,8 @@ public class DocumentationHtmlParserService {
         Element document = Jsoup.parse(html).body();
         String title = extractTitle(originalHtml, document);
         DocumentationPage documentationPage = new DocumentationPage(title, sourceUrl, new ArrayList<>());
-        List<String> headingStack = new ArrayList<>();
-        headingStack.add(title);
+        List<HeadingEntry> headingStack = new ArrayList<>();
+        headingStack.add(new HeadingEntry(1, title));
 
         for (Element child : document.children()) {
             visit(child, documentationPage, headingStack);
