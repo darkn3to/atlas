@@ -14,8 +14,8 @@ import com.dhruv.atlas.ingestion.model.PendingChunk;
 import com.dhruv.atlas.ingestion.model.SearchChunk;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
-import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -29,6 +29,9 @@ public class ElasticSearchRepository {
 
     private static final int PAGE_SIZE = 1000;
 
+    @Value("${atlas.es-index}")
+    private String esIndex;
+
     public ElasticSearchRepository(ElasticsearchClient esClient) {
         this.esClient = esClient;
     }
@@ -38,7 +41,7 @@ public class ElasticSearchRepository {
 
         try {
             String pitId = esClient.openPointInTime(p -> p
-                    .index("developer_docs4")
+                    .index(esIndex)
                     .keepAlive(t -> t.time("1m"))
             ).id();
 
@@ -113,7 +116,7 @@ public class ElasticSearchRepository {
             String chunkId = searchChunk.chunkId();
             bulkBuilder.operations(operation -> operation
                     .index(index -> index
-                            .index("developer_docs4")
+                            .index(esIndex)
                             .id(chunkId)
                             .document(searchChunk)));
         }
@@ -165,7 +168,7 @@ public class ElasticSearchRepository {
             }
             deleteBuilder.operations(operation -> operation
                     .delete(delete -> delete
-                            .index("developer_docs4")
+                            .index(esIndex)
                             .id(pending.chunkId())
                     )
             );

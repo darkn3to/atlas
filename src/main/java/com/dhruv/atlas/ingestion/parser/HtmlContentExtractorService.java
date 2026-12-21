@@ -22,7 +22,7 @@ public class HtmlContentExtractorService {
     private volatile long serviceLastUsed = 0;
 
     public HtmlContentExtractorService(
-            @Value("${readability.service.url:http://localhost:3000}")
+            @Value("${atlas.readability.service.url:http://localhost:3000}")
             String baseUrl
     ) {
         var requestFactory = new SimpleClientHttpRequestFactory();
