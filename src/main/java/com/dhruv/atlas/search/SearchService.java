@@ -4,7 +4,6 @@ import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.query_dsl.Operator;
-import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import com.dhruv.atlas.dto.SearchApiResponse;
 import com.dhruv.atlas.dto.SearchResult;
@@ -60,7 +59,7 @@ public class SearchService {
 
             response.add(SearchResult.builder()
                     .chunkId(hit.id())
-                    .sectionId(doc.chunkId())
+                    .sectionId(doc.sectionId())
                     .pageTitle(doc.pageTitle())
                     .sectionPath(doc.sectionPath())
                     .content(doc.textContent())

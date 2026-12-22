@@ -261,10 +261,20 @@ public class DocumentationHtmlParserService {
         }
 
         switch (tag) {
+            case "pre":
             case "code":
                 String code = extractCode(element);
                 if (code.isBlank()) return;
-                documentationPage.blocks().add(new ContentBlock(ContentType.CODE_BLOCK, code, (short) 0, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), null, extractLanguage(element), extractLinks(element), extractIdentifiers(element)));
+                documentationPage.blocks().add(new ContentBlock(
+                        ContentType.CODE_BLOCK,
+                        code,
+                        (short) 0,
+                        new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()),
+                        null,
+                        extractLanguage(element),
+                        extractLinks(element),
+                        extractIdentifiers(element)
+                ));
                 return;
             case "p":
                 /*String text = element.wholeText();*/
@@ -287,7 +297,6 @@ public class DocumentationHtmlParserService {
                     documentationPage.blocks().add(new ContentBlock(ContentType.LINK, element.text().trim(), (short) 0, new ArrayList<>(headingStack.stream().map(HeadingEntry::text).toList()), null, null, extractLinks(element), extractIdentifiers(element)));
                 }
                 return;
-            case "pre":
             case "nav":
                 return;
         }
