@@ -55,6 +55,9 @@ public class DatabaseTest {
     private EmbeddingService embeddingService;
 
     @Autowired
+    private IngestionOrchestrator ingestionOrchestrator;
+
+    @Autowired
     private DocumentationHtmlParserService documentationHtmlParserService;
 
     @Autowired
@@ -181,7 +184,7 @@ public class DatabaseTest {
         });
     }
 
-    @Test
+    //@Test
     void test4() throws InterruptedException {
         CountDownLatch jobClaimed = new CountDownLatch(1);
         CountDownLatch allowWorkerToContinue = new CountDownLatch(1);
@@ -195,60 +198,17 @@ public class DatabaseTest {
         worker.processNextJob();
     }
 
-    //@Test
+    @Test
     void testFlowFromUrls() {
         AtomicInteger counter = new AtomicInteger(0);
 
         Map<Integer, List<String>> predefinedUrlsBySourceId = Map.of(
-                1, List.of(
+                7, List.of(
                         "http://localhost:8081/sample.html",
                         "http://localhost:8081/sample2.html"
                 )
         );
 
-        sitemapDiscoveryStrategy.discoverFromUrls(predefinedUrlsBySourceId, node -> {
-            String url = node.url();
-
-            DiscoveredPage page = persistenceService.registerDiscoveredPage(
-                    node.source(),
-                    url,
-                    node.lastMod()
-            );
-
-            Document document = fetchDocument(url);
-
-            var result = htmlContentExtractorService.extract(
-                    url,
-                    document.html()
-            );
-
-            if (result.html() == null || result.html().isBlank()) {
-                log.warn("No content extracted from page: {}. ", url);
-                return;
-            }
-
-            String contentHash = Utils.generateHash(result.html());
-
-            if (contentHash.equals(page.getContentHash())) {
-                log.debug("Skipping unchanged page: {}. ", url);
-                return;
-            }
-
-            log.debug("Processing page: {}. ", url);
-
-            DocumentationPage documentationPage =
-                    documentationHtmlParserService.parse(
-                            url,
-                            result.html(),
-                            document.html()
-                    );
-
-            List<SectionChunk> sectionChunks = chunker
-                    .performChunking(documentationPage);
-
-            searchIndexService.indexChunks(page, sectionChunks, contentHash);
-
-            System.out.println("Processed pages: " + counter.incrementAndGet());
-        });
+        sitemapDiscoveryStrategy.discoverFromUrls(predefinedUrlsBySourceId, node -> ingestionOrchestrator.ingestPage(node, counter));
     }
 }

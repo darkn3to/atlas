@@ -15,7 +15,7 @@ import static com.dhruv.atlas.utils.Utils.generateSectionId;
 @Slf4j
 @Service
 public class Chunker {
-    private final int MAX_CHUNK_SIZE = 2000;
+    private static final int MAX_CHUNK_SIZE = 2000;
 
     private final EmbeddingService embeddingService;
 
@@ -32,19 +32,43 @@ public class Chunker {
             @NonNull Set<String> identifiers
     ) {
         String text = contentBuffer.toString().trim();
-        List<Float> embedding = embeddingService.generateEmbeddings(text);
-        String finalSectionUrl = (sectionUrl != null) ? page.sourceUrl() + sectionUrl : null;
+        List<String> immutableSectionPath = List.copyOf(sectionPath);
 
-        log.debug("Processing heading: {}", sectionPath.getLast());
+        String headingPath = String.join(" / ", immutableSectionPath);
+        String embeddingInput;
+        if (immutableSectionPath.isEmpty()) {
+            embeddingInput = page.title() + "\n\n" + text;
+        } else if (Objects.equals(page.title(), immutableSectionPath.getFirst())) {
+            embeddingInput = headingPath + "\n\n" + text;
+        } else {
+            embeddingInput = page.title() + "\n" + headingPath + "\n\n" + text;
+        }
 
-        String chunkId = generateChunkId(page.sourceUrl(), sectionPath, text);
+        List<Float> embedding = embeddingService.generateEmbeddings(embeddingInput);
+
+        String trimmedSectionUrl = (sectionUrl == null) ? "" : sectionUrl.trim();
+        String finalSectionUrl;
+        if (trimmedSectionUrl.isEmpty()) {
+            finalSectionUrl = null;
+        } else if (trimmedSectionUrl.startsWith("#")) {
+            finalSectionUrl = page.sourceUrl() + trimmedSectionUrl;
+        } else {
+            finalSectionUrl = trimmedSectionUrl;
+        }
+
+        String heading = immutableSectionPath.isEmpty()
+                ? page.title()
+                : immutableSectionPath.getLast();
+        log.debug("Processing heading: {}", heading);
+
+        String chunkId = generateChunkId(page.sourceUrl(), immutableSectionPath, text);
 
         return new SearchChunk(
                 chunkId,
                 sectionId,
                 text,
                 page.sourceUrl(),
-                sectionPath,
+                immutableSectionPath,
                 finalSectionUrl,
                 page.title(),
                 embedding,
@@ -66,7 +90,7 @@ public class Chunker {
                 sectionId,
                 sectionUrl,
                 heading,
-                sectionPath,
+                List.copyOf(sectionPath),
                 contentHash,
                 List.copyOf(chunks)
         );
@@ -96,10 +120,14 @@ public class Chunker {
         }
 
         if (!currentSectionChunks.isEmpty()) {
+            String heading = sectionPath.isEmpty()
+                    ? page.title()
+                    : sectionPath.getLast();
+
             sectionChunks.add(buildSectionChunk(
                     sectionId,
                     sectionUrl,
-                    sectionPath.getLast(),
+                    heading,
                     sectionPath,
                     sectionContentBuffer,
                     currentSectionChunks
@@ -148,9 +176,8 @@ public class Chunker {
             }
 
             if (sectionChanged || currentSectionPath == null) {
-                currentSectionPath = new ArrayList<>(blockSectionPath);
+                currentSectionPath = List.copyOf(blockSectionPath);
                 currentSectionId = generateSectionId(documentationPage.sourceUrl(), currentSectionPath);
-                //System.out.println("Chunker: " + documentationPage.sourceUrl() + " " + currentSectionPath);
             }
 
             if (cb.sectionUrl() != null && !cb.sectionUrl().isEmpty()) {
