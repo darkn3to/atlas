@@ -1,15 +1,15 @@
 <div align="center">
-  <h1>Atlas</h1>
-  <p>A reliable, incremental developer documentation search engine built with Spring Boot, PostgreSQL, and Elasticsearch.</p>
+  <h1>Atlas - A Hybrid Documentation Search Engine</h1>
+  <p>A reliable, incremental developer documentation search engine built with Spring Boot.</p>
 </div>
 
-Atlas decouples asynchronous document ingestion from real-time search, supporting **Keyword (BM25)**, **Semantic (kNN Vector)**, and **Hybrid (RRF + Cross-Encoder Reranking)** retrieval.
+Atlas decouples document ingestion from real-time search, supporting **Keyword (BM25)**, **Semantic (kNN Vector)**, and **Hybrid (RRF + Cross-Encoder Reranking)** retrieval.
 
 ## Features
 
 • **Incremental Ingestion Pipeline**: Discovers pages via sitemaps, extracts clean content using a Readability service, and performs SHA-256 change detection at the page, section, and chunk levels.
 
-• **Transactional Outbox Pattern**: Guarantees eventual consistency between PostgreSQL (source of truth) and Elasticsearch (search index) with atomic transactions, `FOR UPDATE SKIP LOCKED` concurrency, retries, and stale job recovery.
+• **Transactional Outbox Pattern**: Designed for eventual consistency between PostgreSQL (source of truth) and Elasticsearch (search index) with `FOR UPDATE SKIP LOCKED` concurrency, retries, and stale job recovery.
 
 • **Automatic Cleanup & Reconciliation**: Detects deleted pages and sections, cleaning up obsolete Elasticsearch chunks via Point in Time (PIT) and `search_after` pagination before removing database records.
 
@@ -19,9 +19,9 @@ Atlas decouples asynchronous document ingestion from real-time search, supportin
 
 ## System Design
 
-Atlas is separated into three subsystems—**Search**, **Ingestion**, and **Indexing**—ensuring that crawling, parsing, and embedding workloads never impact search latency.
-
 <img width="4512" height="8384" alt="darkn3to-atlas-diagram" src="https://github.com/user-attachments/assets/a449db9e-3653-4574-8bc7-09ece811087e" />
+
+Atlas is separated into three subsystems—**Search**, **Ingestion**, and **Indexing**—ensuring that crawling, parsing, and embedding workloads remain modular and isolated from search logic.
 
 ### 1. Ingestion Subsystem
 
@@ -33,11 +33,11 @@ Atlas is separated into three subsystems—**Search**, **Ingestion**, and **Inde
 
 • **`DocumentationHtmlParserService` & `HtmlContentExtractorService`**: Delegates raw HTML to the Readability service to strip boilerplate, parses heading hierarchies (`sectionPath`), and extracts technical identifiers.
 
-• **`Chunker`**: Splits documentation sections into bounded chunks based on `atlas.chunk-size` and generates content-based chunk IDs.
+• **`Chunker`**: Splits documentation sections into chunks targeting ~2000 characters (`MAX_CHUNK_SIZE = 2000`) and generates content-based chunk IDs. *(Note: a single long content block may exceed 2000 characters.)*
 
-• **`EmbeddingService`**: Generates dense vector embeddings for each chunk.
+• **`EmbeddingService`**: Generates dense vector embeddings for each chunk using Ollama (`nomic-embed-text`).
 
-• **`TransactionalOutboxService`**: Records indexing and deletion events into the PostgreSQL outbox table atomically with state updates.
+• **`TransactionalOutboxService`**: Records indexing and deletion events into the PostgreSQL outbox table.
 
 ### 2. Indexing Subsystem
 
@@ -51,13 +51,13 @@ Atlas is separated into three subsystems—**Search**, **Ingestion**, and **Inde
 
 • **`SearchService`**: Orchestrates query identifier extraction, query embedding, Elasticsearch retrieval, and Reciprocal Rank Fusion (RRF).
 
-• **`Reranker`**: Optionally re-scores the top `rerank-limit` hybrid candidates using a local ONNX cross-encoder model.
+• **`Reranker`**: Optionally reorders the top `rerank-limit` hybrid candidates using a local ONNX cross-encoder model. Returned scores remain the original RRF scores.
 
 • **`SearchApiResponse`**: Returns structured results containing chunk metadata, excerpts, URLs, and relevance scores.
 
 ## How Ingestion Works
 
-Atlas uses a multi-level incremental ingestion pipeline backed by a **Transactional Outbox** to keep PostgreSQL and Elasticsearch consistent even across worker crashes or Elasticsearch outages.
+Atlas uses a multi-level incremental ingestion pipeline backed by a **Transactional Outbox** to keep PostgreSQL and Elasticsearch consistent.
 
 ### Multi-Level Change Detection
 
@@ -76,7 +76,7 @@ Atlas uses a multi-level incremental ingestion pipeline backed by a **Transactio
 
 • **Deleted Pages**: Computed as `existingPageUrls - incomingPageUrls` after sitemap discovery completes.
 
-• **Safe Deletion Order**: A reusable `deleteChunks()` operation executes bulk deletes and checks individual item responses. Failed sections are skipped rather than marked deleted, and **PostgreSQL records are removed only after Elasticsearch cleanup succeeds**. `discovered_page` uses `ON DELETE CASCADE` to clean up associated child records automatically.
+• **Safe Deletion Order**: A reusable `deleteChunks()` operation executes bulk deletes and checks individual item responses. Failed sections are skipped rather than marked deleted, and **PostgreSQL records are removed only after Elasticsearch cleanup succeeds**.
 
 ### Transactional Outbox & Reliability Guarantees
 
@@ -84,36 +84,35 @@ Atlas uses a multi-level incremental ingestion pipeline backed by a **Transactio
 
 • **Concurrent Ingestion**: Changes arriving for a `PENDING` outbox event are folded into the existing event; changes arriving while an event is already `PROCESSING` create a new outbox event.
 
-• **Atomic Completion**: PostgreSQL persistence and outbox completion/deletion occur in the same database transaction. If persistence fails, the outbox event rolls back and retries safely.
-
 • **Idempotent Elasticsearch Operations**: Retrying an event after Elasticsearch succeeds but PostgreSQL fails will not produce duplicate or inconsistent indexed content.
 
-• **Stale Job Recovery**: A scheduled task identifies jobs stuck in `PROCESSING` past the recovery threshold and returns eligible jobs to `PENDING`.
+• **Stale Job Recovery**: Identifies jobs stuck in `PROCESSING` past the recovery threshold and returns eligible jobs to `PENDING`.
 
-• **No Startup Dependency on Elasticsearch**: The Elasticsearch client is constructed without a connectivity check, so temporary outages are handled by the outbox retry loop instead of crashing application startup.
+• **No Startup Dependency on Elasticsearch**: The Elasticsearch client is constructed without a connectivity check, so temporary outages are handled gracefully instead of crashing application startup.
 
 ## Requirements / Dependencies
 
-• **JDK 17+** - Java Development Kit.
+• **JDK 23** - Java Development Kit (as specified in `pom.xml`).
 
-• **Maven** - Build automation tool (`./mvnw` wrapper included).
+• **Maven** - Build automation tool (`mvn`).
 
 • **PostgreSQL** - Stores ingestion metadata, section hashes, and the transactional outbox.
 
 • **Elasticsearch** - Stores searchable chunks and supports kNN vector search.
 
-• **Readability Service** - External microservice for clean HTML content extraction (default: `http://localhost:3000`).
+• **Ollama** - Local embedding server running at `http://localhost:11434` with the **`nomic-embed-text`** model pulled.
+
+• **Readability Service** - External [microservice](https://github.com/darkn3to/readability) for clean HTML content extraction (default: `http://localhost:3000`).
 
 • **ONNX Reranker Model (Optional)** - Local cross-encoder model and `tokenizer.json` for hybrid reranking.
 
 ## Configuration (`application.yml`)
 
-Atlas behavior is configured under the `atlas:` prefix in `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml` locally (not checked into the repository) and configure Atlas under the `atlas:` prefix:
 
 ```yaml
 atlas:
   es-index: developer_docs
-  chunk-size: 2000
   search:
     search-limit: 20
     rrf-k: 60
@@ -130,35 +129,33 @@ atlas:
 | Property | Default / Example | Description |
 | :--- | :--- | :--- |
 | `atlas.es-index` | `developer_docs` | Name of the Elasticsearch index used for storing and querying documentation chunks. |
-| `atlas.chunk-size` | `2000` | Maximum size (in characters) for each content chunk created by `Chunker.java`. |
 | `atlas.search.search-limit` | `20` | Maximum number of candidate results fetched from Elasticsearch per retrieval stage (lexical and vector). |
 | `atlas.search.rrf-k` | `60` | Smoothing constant $k$ for Reciprocal Rank Fusion: $\text{score}(d) = \sum \frac{1}{k + \text{rank}(d)}$. |
 | `atlas.readability.service.url` | `http://localhost:3000` | Base URL of the Readability microservice used to extract clean article content from HTML pages. |
 | `atlas.reranker.rerank` | `true` | Enables or disables local cross-encoder reranking during hybrid search. |
-| `atlas.reranker.rerank-limit` | `15` | Number of top RRF-fused candidates passed to the cross-encoder reranker for final scoring. |
-| `atlas.reranker.dir` | `reranker` | Directory path containing the local ONNX reranker model (`model.onnx`) and `tokenizer.json`. |
+| `atlas.reranker.rerank-limit` | `15` | Number of top RRF-fused candidates passed to the cross-encoder reranker for reordering. |
+| `atlas.reranker.dir` | `reranker` | Directory path containing the local ONNX reranker model files and `tokenizer.json`. |
 | `atlas.reranker.max_tokens` | `256` | Maximum token sequence length for query + chunk pairs fed into the reranker; longer inputs are truncated. |
+
+*(Note: The target chunk size is currently a constant `MAX_CHUNK_SIZE = 2000` inside `Chunker.java` and is not configurable via YAML.)*
 
 ## Usage
 
 1. Clone the repository by using the command:
-
    ```bash
    git clone https://github.com/darkn3to/atlas.git
    ```
 
 2. Navigate to the cloned directory:
-
    ```bash
    cd atlas
    ```
 
-3. Ensure **PostgreSQL**, **Elasticsearch**, and the **Readability service** are running and configured in `src/main/resources/application.yml`.
+3. Ensure **PostgreSQL**, **Elasticsearch**, **Ollama** (with `nomic-embed-text`), and the **Readability service** are running, and create your local `src/main/resources/application.yml`.
 
-4. Start the application using the Maven wrapper:
-
+4. Start the application using Maven:
    ```bash
-   ./mvnw spring-boot:run
+   mvn spring-boot:run
    ```
 
 5. Query the REST API on `http://localhost:8080`:
@@ -183,15 +180,8 @@ atlas:
       "content": "UV_PROJECT_ENVIRONMENT specifies the path to the virtual environment...",
       "url": "https://docs.astral.sh/uv/reference/environment/",
       "sectionUrl": "https://docs.astral.sh/uv/reference/environment/#uv_project_environment",
-      "score": 0.9421
+      "score": 0.0327
     }
   ]
 }
 ```
-
-### NOTE:
-
-Please ensure that your local ONNX reranker model and `tokenizer.json` are placed inside the directory specified by `atlas.reranker.dir` (default: `reranker/`) if `atlas.reranker.rerank` is set to `true`. If the model files are absent, Atlas will still start normally and fall back to un-reranked RRF results.
-
-Also note that Atlas's current sitemap discovery expects a standard `<urlset>` XML sitemap (rather than a nested `<sitemapindex>`).
-
