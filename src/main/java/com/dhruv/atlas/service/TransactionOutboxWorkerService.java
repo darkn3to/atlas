@@ -32,11 +32,11 @@ public class TransactionOutboxWorkerService{
         this.objectMapper = objectMapper;
     }
 
-    public void processNextJob(){
+    public boolean processNextJob(){
         Optional<Outbox> optionalJob = transactionOutboxService.claimJob();
 
         if (optionalJob.isEmpty()) {
-            return;
+            return false;
         }
 /*
 
@@ -77,16 +77,18 @@ public class TransactionOutboxWorkerService{
             );
         } catch (DocumentIngestionException e) {
             transactionOutboxService.scheduleRetry(job.getId(), job.getClaimToken());
-            return;
+            return false;
         }
 
         if (!failedSections.isEmpty()) {
             transactionOutboxService.scheduleRetry(job.getId(), job.getClaimToken());
-            return;
+            return false;
         }
 
         CompleteJob complete = new CompleteJob();
         complete.completeJob(job, sectionOperations);
+
+        return true;
     }
 
     class CompleteJob {

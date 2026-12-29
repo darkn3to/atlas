@@ -48,55 +48,6 @@ public class IngestionOrchestrator {
         this.chunker = chunker;
     }
 
-    /*public void ingest() {
-        AtomicInteger counter = new AtomicInteger(0);
-
-        sitemapDiscoveryStrategy.discover(node -> {
-            String url = node.url();
-            try {
-                DiscoveredPage page = persistenceService.registerDiscoveredPage(
-                        node.source(),
-                        url,
-                        node.lastMod()
-                );
-
-                Document document = fetchDocument(url);
-                var result = htmlContentExtractorService.extract(
-                        url,
-                        document.html()
-                );
-                if (result.html() == null || result.html().isBlank()) {
-                    log.warn("No content extracted from page: {}. ", url);
-                    return;
-                }
-
-                String contentHash = Utils.generateHash(result.html());
-                if (contentHash.equals(page.getContentHash())) {
-                    log.debug("Skipping unchanged page: {}. ", url);
-                    return;
-                }
-
-                log.debug("Processing page: {}. ", url);
-
-                DocumentationPage documentationPage =
-                        documentationHtmlParserService.parse(
-                                url,
-                                result.html(),
-                                document.html()
-                        );
-
-                List<SectionChunk> sectionChunks = chunker
-                        .performChunking(documentationPage);
-
-                searchIndexService.indexChunks(page, sectionChunks, contentHash);
-
-                System.out.println("Processed pages: " + counter.incrementAndGet());
-            } catch (Exception e) {
-                log.error("Fatal error processing page: {}. Skipping to next page.", url, e);
-            }
-        });
-    } */
-
     public void ingest() {
         AtomicInteger counter = new AtomicInteger(0);
         sitemapDiscoveryStrategy.discover(node -> ingestPage(node, counter));
